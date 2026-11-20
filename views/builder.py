@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+from typing import Any
+
 import discord
 
 from core.embeds import error_embed, success_embed
@@ -40,14 +42,14 @@ class EmbedContentModal(discord.ui.Modal, title="Embed Core Content"):
         super().__init__()
         self.builder_view = builder_view
 
-        self.embed_title = discord.ui.TextInput(
+        self.embed_title: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Title",
             placeholder="Embed header title",
             default=current_embed.title or "",
             max_length=256,
             required=False,
         )
-        self.embed_desc = discord.ui.TextInput(
+        self.embed_desc: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Description",
             placeholder="Main body text (supports markdown)",
             default=current_embed.description or "",
@@ -56,7 +58,7 @@ class EmbedContentModal(discord.ui.Modal, title="Embed Core Content"):
             required=False,
         )
         hex_color = f"#{current_embed.color.value:06x}" if current_embed.color else "#5865F2"
-        self.embed_color = discord.ui.TextInput(
+        self.embed_color: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Accent Color",
             placeholder="#5865F2, red, green, blue, purple, dark",
             default=hex_color,
@@ -85,20 +87,20 @@ class EmbedFieldModal(discord.ui.Modal, title="Add Embed Field"):
         super().__init__()
         self.builder_view = builder_view
 
-        self.field_name = discord.ui.TextInput(
+        self.field_name: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Field Name",
             placeholder="Field header title",
             max_length=256,
             required=True,
         )
-        self.field_value = discord.ui.TextInput(
+        self.field_value: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Field Value",
             placeholder="Field body content",
             style=discord.TextStyle.paragraph,
             max_length=1024,
             required=True,
         )
-        self.inline_opt = discord.ui.TextInput(
+        self.inline_opt: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Inline Display (yes/no)",
             placeholder="Type 'yes' or 'no'",
             default="no",
@@ -128,21 +130,21 @@ class EmbedMediaModal(discord.ui.Modal, title="Images & Footer"):
         super().__init__()
         self.builder_view = builder_view
 
-        self.thumb_url = discord.ui.TextInput(
+        self.thumb_url: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Thumbnail URL",
             placeholder="https://example.com/thumb.png",
             default=current_embed.thumbnail.url if current_embed.thumbnail else "",
             max_length=500,
             required=False,
         )
-        self.image_url = discord.ui.TextInput(
+        self.image_url: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Large Banner Image URL",
             placeholder="https://example.com/banner.png",
             default=current_embed.image.url if current_embed.image else "",
             max_length=500,
             required=False,
         )
-        self.footer_text = discord.ui.TextInput(
+        self.footer_text: discord.ui.TextInput[Any] = discord.ui.TextInput(
             label="Footer Text",
             placeholder="Footer note",
             default=current_embed.footer.text if current_embed.footer else "",
@@ -221,7 +223,7 @@ class EmbedBuilderView(discord.ui.View):
         modal = EmbedContentModal(self.current_embed, self)
         await interaction.response.send_modal(modal)
 
-    @discord.ui.button(label="Add Field", style=discord.ButtonStyle.primary, emoji="➕", row=0)
+    @discord.ui.button(label="Add Field", style=discord.ButtonStyle.primary, emoji="📝", row=0)
     async def add_field(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         """Open the modal to append a new field."""
         if len(self.current_embed.fields) >= 25:
@@ -272,18 +274,20 @@ class EmbedBuilderView(discord.ui.View):
                 )
             return
 
-        if not interaction.channel:
+        channel = interaction.channel
+        if not isinstance(
+            channel,
+            discord.TextChannel | discord.Thread | discord.VoiceChannel | discord.StageChannel,
+        ):
             await interaction.response.send_message(
                 "Cannot determine channel destination.", ephemeral=True
             )
             return
 
         try:
-            await interaction.channel.send(embed=self.current_embed)
+            await channel.send(embed=self.current_embed)
             await interaction.response.send_message(
-                embed=success_embed(
-                    description=f"Embed published to {interaction.channel.mention}."
-                ),
+                embed=success_embed(description=f"Embed published to {channel.mention}."),
                 ephemeral=True,
             )
             self.stop()

@@ -4,33 +4,33 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import discord
 from discord.ext import commands
-from discord.ext.commands import Context
 
 from core import checks
+from core.context import GuildContext
 from views.settings import SettingsDashboardView
 from views.setup import SetupWizardView
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 
 class Setup(commands.Cog, name="setup"):
     """Server Configuration & Interactive UI Setup"""
 
-    def __init__(self, bot: DiscordBot):
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     @commands.hybrid_command(
         name="setup",
         description="Launch the interactive server onboarding setup wizard",
     )
+    @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def setup(self, ctx: Context):
+    async def setup(self, ctx: GuildContext):
         """Launch the interactive setup wizard with channel and role pickers."""
-        assert ctx.guild is not None
-
         settings = await self.bot.guild_repo.get_or_create(
             ctx.guild.id,
             default_prefix=self.bot.config.prefix,
@@ -55,12 +55,11 @@ class Setup(commands.Cog, name="setup"):
         aliases=["config"],
         description="Open the interactive server configuration and module dashboard",
     )
+    @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def settings(self, ctx: Context):
+    async def settings(self, ctx: GuildContext):
         """Open the interactive settings dashboard with dynamic module toggle buttons."""
-        assert ctx.guild is not None
-
         view = SettingsDashboardView(
             bot=self.bot,
             guild=ctx.guild,
@@ -72,6 +71,5 @@ class Setup(commands.Cog, name="setup"):
         view.message = msg
 
 
-async def setup(bot: DiscordBot):
-    """Register Setup cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Setup(bot))

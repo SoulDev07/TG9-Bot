@@ -20,20 +20,6 @@ class CaseRepository(BaseRepository):
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
 
-    async def get_next_case_number(self, guild_id: int) -> int:
-        """Calculate the next sequential case number for a given guild."""
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                """
-                SELECT COALESCE(MAX(case_number), 0) + 1 AS next_case
-                FROM mod_cases
-                WHERE guild_id = ?
-                """,
-                (guild_id,),
-            )
-            row = await cursor.fetchone()
-            return row["next_case"] if row else 1
-
     async def create_case(
         self,
         guild_id: int,
@@ -76,28 +62,17 @@ class CaseRepository(BaseRepository):
             row = await cursor.fetchone()
             await conn.commit()
 
-        if row:
-            return ModCase(
-                id=row["id"],
-                guild_id=row["guild_id"],
-                case_number=row["case_number"],
-                action=row["action"],
-                user_id=row["user_id"],
-                moderator_id=row["moderator_id"],
-                reason=row["reason"],
-                message_id=row["message_id"],
-                created_at=datetime.fromisoformat(row["created_at"]),
-            )
-
+        assert row is not None
         return ModCase(
-            guild_id=guild_id,
-            case_number=1,
-            action=action_clean,
-            user_id=user_id,
-            moderator_id=moderator_id,
-            reason=reason,
-            message_id=message_id,
-            created_at=now,
+            id=row["id"],
+            guild_id=row["guild_id"],
+            case_number=row["case_number"],
+            action=row["action"],
+            user_id=row["user_id"],
+            moderator_id=row["moderator_id"],
+            reason=row["reason"],
+            message_id=row["message_id"],
+            created_at=datetime.fromisoformat(row["created_at"]),
         )
 
     async def get_case(self, guild_id: int, case_number: int) -> ModCase | None:

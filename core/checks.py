@@ -7,14 +7,7 @@ import enum
 import discord
 from discord.ext.commands import Context, check
 
-from core.config import get_config
-from core.exceptions import (
-    MissingRoleOrPermission,
-    ModuleDisabled,
-    UserNotGuildOwner,
-    UserNotOwner,
-)
-from core.hierarchy import validate_hierarchy
+from core.exceptions import MissingRoleOrPermission, UserNotGuildOwner, UserNotOwner
 
 
 class PrivilegeLevel(enum.IntEnum):
@@ -29,31 +22,23 @@ class PrivilegeLevel(enum.IntEnum):
     @classmethod
     async def from_ctx(cls, ctx: Context) -> PrivilegeLevel:
         """Resolve the effective PrivilegeLevel of the command invoker."""
-        bot_config = getattr(ctx.bot, "config", None) or get_config()
-        if bot_config.is_owner(ctx.author.id):
+        if ctx.bot.config.is_owner(ctx.author.id):
             return cls.BOT_OWNER
 
-        if not ctx.guild:
+        member = ctx.author
+        if ctx.guild is None or not isinstance(member, discord.Member):
             return cls.NONE
 
-        if ctx.author.id == ctx.guild.owner_id:
+        if member.id == ctx.guild.owner_id:
             return cls.GUILD_OWNER
 
-        guild_perms = getattr(ctx.author, "guild_permissions", None)
-        if guild_perms and guild_perms.administrator:
-            return cls.ADMIN
-
-        if isinstance(ctx.author, discord.Member) and await ctx.bot.guild_repo.has_role_type(
-            ctx.author, "admin"
+        guild_repo = ctx.bot.guild_repo
+        if member.guild_permissions.administrator or await guild_repo.has_role_type(
+            member, "admin"
         ):
             return cls.ADMIN
 
-        if guild_perms and guild_perms.manage_guild:
-            return cls.MOD
-
-        if isinstance(ctx.author, discord.Member) and await ctx.bot.guild_repo.has_role_type(
-            ctx.author, "mod"
-        ):
+        if member.guild_permissions.manage_guild or await guild_repo.has_role_type(member, "mod"):
             return cls.MOD
 
         return cls.NONE
@@ -65,16 +50,14 @@ def get_audit_reason(
     max_length: int = 512,
 ) -> str:
     """Format an audit log reason with moderator identity and reason."""
-    formatted = f"Action by {author} ({author.id}): {reason}"
-    return formatted[:max_length]
+    return f"Action by {author} ({author.id}): {reason}"[:max_length]
 
 
 def is_owner():
-    """Check if the user is a registered bot owner."""
+    """Restrict a command to registered bot owners."""
 
     async def predicate(ctx: Context) -> bool:
-        level = await PrivilegeLevel.from_ctx(ctx)
-        if level < PrivilegeLevel.BOT_OWNER:
+        if await PrivilegeLevel.from_ctx(ctx) < PrivilegeLevel.BOT_OWNER:
             raise UserNotOwner()
         return True
 
@@ -82,77 +65,45 @@ def is_owner():
 
 
 def guildowner():
-    """Check if the command invoker is the server owner or bot owner."""
+    """Restrict a command to the server owner (bot owners always pass)."""
 
     async def predicate(ctx: Context) -> bool:
-        level = await PrivilegeLevel.from_ctx(ctx)
-        if level < PrivilegeLevel.GUILD_OWNER:
+        if await PrivilegeLevel.from_ctx(ctx) < PrivilegeLevel.GUILD_OWNER:
             raise UserNotGuildOwner()
         return True
 
     return check(predicate)
 
 
-def admin_or_permissions(**perms: bool):
-    """Check if user has an admin role, administrator permission, or specific permissions."""
+def _tier_or_permissions(level: PrivilegeLevel, role_type: str, perms: dict[str, bool]):
+    """Pass for members at ``level`` or above, or holding every Discord permission in ``perms``."""
+    required = discord.Permissions(**perms)
 
     async def predicate(ctx: Context) -> bool:
         if not ctx.guild:
             return True
 
-        level = await PrivilegeLevel.from_ctx(ctx)
-        if level >= PrivilegeLevel.ADMIN:
+        if await PrivilegeLevel.from_ctx(ctx) >= level:
             return True
 
-        if perms:
-            author_perms = dict(getattr(ctx.author, "guild_permissions", ()))
-            has_all = all(author_perms.get(p, False) for p, req in perms.items() if req)
-            if has_all:
-                return True
+        author = ctx.author
+        if (
+            perms
+            and isinstance(author, discord.Member)
+            and author.guild_permissions.is_superset(required)
+        ):
+            return True
 
-        raise MissingRoleOrPermission("admin", [p for p, req in perms.items() if req])
+        raise MissingRoleOrPermission(role_type, [name for name, needed in perms.items() if needed])
 
     return check(predicate)
+
+
+def admin_or_permissions(**perms: bool):
+    """Require an admin role, or the given Discord permissions."""
+    return _tier_or_permissions(PrivilegeLevel.ADMIN, "admin", perms)
 
 
 def mod_or_permissions(**perms: bool):
-    """Check if user has a mod role, admin role, manage_guild, or specific permissions."""
-
-    async def predicate(ctx: Context) -> bool:
-        if not ctx.guild:
-            return True
-
-        level = await PrivilegeLevel.from_ctx(ctx)
-        if level >= PrivilegeLevel.MOD:
-            return True
-
-        if perms:
-            author_perms = dict(getattr(ctx.author, "guild_permissions", ()))
-            has_all = all(author_perms.get(p, False) for p, req in perms.items() if req)
-            if has_all:
-                return True
-
-        raise MissingRoleOrPermission("mod", [p for p, req in perms.items() if req])
-
-    return check(predicate)
-
-
-def check_hierarchy(ctx: Context, target: discord.Member) -> None:
-    """Verify that both the invoking moderator and the bot outrank the target member."""
-    validate_hierarchy(ctx, target)
-
-
-def module_enabled(module_name: str):
-    """Check if a specific module is enabled in the current guild."""
-
-    async def predicate(ctx: Context) -> bool:
-        if not ctx.guild:
-            return True
-        if ctx.bot.config.is_owner(ctx.author.id) or ctx.author.guild_permissions.administrator:
-            return True
-        is_enabled = await ctx.bot.guild_repo.is_module_enabled(ctx.guild.id, module_name)
-        if not is_enabled:
-            raise ModuleDisabled(module_name)
-        return True
-
-    return check(predicate)
+    """Require a mod or admin role, Manage Server, or the given Discord permissions."""
+    return _tier_or_permissions(PrivilegeLevel.MOD, "mod", perms)

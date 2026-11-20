@@ -1,22 +1,22 @@
-"""Help command for TG9 Bot."""
+"""Help command for Tg9 Bot."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 from discord.ext import commands
-from discord.ext.commands import Context
 
+from core.context import BotContext
 from views.help import HelpMenuView
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 
 class Help(commands.Cog, name="help"):
     """Help Commands"""
 
-    def __init__(self, bot: DiscordBot):
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     @commands.hybrid_command(
@@ -24,7 +24,7 @@ class Help(commands.Cog, name="help"):
         aliases=["commands", "cmds"],
         description="Browse command categories and syntax with an interactive dropdown",
     )
-    async def help(self, ctx: Context):
+    async def help(self, ctx: BotContext):
         """Browse commands across all categories with an interactive menu."""
         view = HelpMenuView(bot=self.bot, invoker_id=ctx.author.id)
         embed = view.build_home_embed()
@@ -32,6 +32,5 @@ class Help(commands.Cog, name="help"):
         view.message = message
 
 
-async def setup(bot: DiscordBot):
-    """Register Help cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Help(bot))

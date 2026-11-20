@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING
 import discord
 
 from core.embeds import EmbedColor, make_embed
+from views.utils import disable_items
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 CATEGORIES = {
     "moderation": {
@@ -177,7 +178,7 @@ class HelpCategorySelect(discord.ui.Select["HelpMenuView"]):
 class HelpMenuView(discord.ui.View):
     """Interactive help menu with category selection dropdown."""
 
-    def __init__(self, bot: DiscordBot, invoker_id: int, timeout: float = 180.0) -> None:
+    def __init__(self, bot: Tg9Bot, invoker_id: int, timeout: float = 180.0) -> None:
         super().__init__(timeout=timeout)
         self.bot = bot
         self.invoker_id = invoker_id
@@ -197,7 +198,7 @@ class HelpMenuView(discord.ui.View):
     def build_home_embed(self) -> discord.Embed:
         """Construct the default home overview embed."""
         bot_user = self.bot.user
-        bot_name = bot_user.name if bot_user else "TG9"
+        bot_name = bot_user.name if bot_user else "Tg9"
         bot_avatar = bot_user.display_avatar.url if bot_user else None
 
         description = (
@@ -217,14 +218,12 @@ class HelpMenuView(discord.ui.View):
             color=EmbedColor.INFO,
             author_name=bot_name,
             author_icon=bot_avatar,
-            footer="TG9 Bot • Python 3.12+ • discord.py 2.x",
+            footer="Tg9 Bot • Python 3.12+ • discord.py 2.x",
         )
 
     async def on_timeout(self) -> None:
         """Disable dropdown when help menu times out."""
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)
         if self.message:
             with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(view=self)

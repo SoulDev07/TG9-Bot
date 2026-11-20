@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from discord.utils import MISSING
 
 from services.cleanup import (
     purge_bot_messages,
@@ -46,7 +47,7 @@ async def test_purge_channel_basic() -> None:
 
     count = await purge_channel(channel, amount=10, reason="test purge")
     assert count == 3
-    channel.purge.assert_awaited_once_with(limit=10, check=None, after=None, reason="test purge")
+    channel.purge.assert_awaited_once_with(limit=10, check=MISSING, after=None, reason="test purge")
 
 
 @pytest.mark.asyncio

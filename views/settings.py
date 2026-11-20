@@ -1,4 +1,4 @@
-"""Interactive server settings dashboard with dynamic module toggle buttons."""
+"""Interactive server settings dashboard with module toggle buttons built from the registry."""
 
 from __future__ import annotations
 
@@ -8,19 +8,56 @@ from typing import TYPE_CHECKING
 import discord
 
 from core.embeds import make_embed
+from core.modules import MODULES, ModuleSpec
+from views.utils import disable_items
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
+
+BUTTONS_PER_ROW = 4
+
+
+class ModuleToggleButton(discord.ui.Button["SettingsDashboardView"]):
+    """Button showing and flipping one module's enabled state."""
+
+    def __init__(self, spec: ModuleSpec, enabled: bool, row: int) -> None:
+        super().__init__(
+            label=f"{spec.label}: {'ON' if enabled else 'OFF'}",
+            style=discord.ButtonStyle.success if enabled else discord.ButtonStyle.danger,
+            emoji=spec.emoji,
+            custom_id=f"toggle_{spec.name}",
+            row=row,
+        )
+        self.module_name = spec.name
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        assert self.view is not None
+        await self.view.toggle_module(interaction, self.module_name)
+
+
+class RefreshButton(discord.ui.Button["SettingsDashboardView"]):
+    """Button that reloads the dashboard from the database."""
+
+    def __init__(self, row: int) -> None:
+        super().__init__(
+            label="Refresh",
+            style=discord.ButtonStyle.secondary,
+            emoji="🔄",
+            custom_id="refresh_settings",
+            row=row,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        assert self.view is not None
+        await self.view.refresh(interaction)
 
 
 class SettingsDashboardView(discord.ui.View):
-    """Dynamic settings dashboard view displaying guild config and module toggle buttons."""
-
-    MODULE_NAMES = ("moderation", "fun", "general")
+    """Dashboard view displaying guild config and one toggle button per registered module."""
 
     def __init__(
         self,
-        bot: DiscordBot,
+        bot: Tg9Bot,
         guild: discord.Guild,
         invoker_id: int,
     ) -> None:
@@ -32,70 +69,46 @@ class SettingsDashboardView(discord.ui.View):
         self.message: discord.Message | None = None
 
     async def initialize(self) -> None:
-        """Fetch current module states from database and sync button visuals."""
-        for mod in self.MODULE_NAMES:
-            self._module_states[mod] = await self.bot.guild_repo.is_module_enabled(
-                self.guild.id, mod
-            )
+        """Fetch current module states from the database and sync button visuals."""
+        self._module_states = await self.bot.guild_repo.get_module_states(self.guild.id)
         self._update_button_visuals()
 
     def _update_button_visuals(self) -> None:
-        """Update button styles and labels based on current module states."""
+        """Rebuild buttons so styles and labels reflect the current module states."""
         self.clear_items()
 
-        for mod in self.MODULE_NAMES:
-            enabled = self._module_states.get(mod, True)
-            style = discord.ButtonStyle.success if enabled else discord.ButtonStyle.danger
-            label = f"{mod.capitalize()}: {'ON' if enabled else 'OFF'}"
-            emoji = "✅" if enabled else "❌"
+        for index, spec in enumerate(MODULES.values()):
+            enabled = self._module_states.get(spec.name, spec.default_enabled)
+            self.add_item(ModuleToggleButton(spec, enabled, row=index // BUTTONS_PER_ROW))
+        self.add_item(RefreshButton(row=(len(MODULES) - 1) // BUTTONS_PER_ROW + 1))
 
-            button = discord.ui.Button(
-                label=label,
-                style=style,
-                emoji=emoji,
-                custom_id=f"toggle_{mod}",
-                row=0,
-            )
-            button.callback = self._create_toggle_callback(mod)
-            self.add_item(button)
+    async def toggle_module(self, interaction: discord.Interaction, module_name: str) -> None:
+        """Flip one module and redraw the dashboard."""
+        new_state = not self._module_states.get(module_name, True)
+        await self.bot.guild_repo.set_module_enabled(self.guild.id, module_name, new_state)
+        self._module_states[module_name] = new_state
+        self._update_button_visuals()
 
-        refresh_button = discord.ui.Button(
-            label="Refresh",
-            style=discord.ButtonStyle.secondary,
-            emoji="🔄",
-            custom_id="refresh_settings",
-            row=1,
-        )
-        refresh_button.callback = self._refresh_callback
-        self.add_item(refresh_button)
+        embed = await self.build_embed()
+        await interaction.response.edit_message(embed=embed, view=self)
 
-    def _create_toggle_callback(self, module_name: str):
-        """Generate click callback for a specific module toggle button."""
-
-        async def callback(interaction: discord.Interaction) -> None:
-            current_state = self._module_states.get(module_name, True)
-            new_state = not current_state
-            await self.bot.guild_repo.set_module_enabled(self.guild.id, module_name, new_state)
-            self._module_states[module_name] = new_state
-            self._update_button_visuals()
-
-            embed = await self.build_embed()
-            await interaction.response.edit_message(embed=embed, view=self)
-
-        return callback
-
-    async def _refresh_callback(self, interaction: discord.Interaction) -> None:
+    async def refresh(self, interaction: discord.Interaction) -> None:
         """Reload guild settings and update dashboard visuals."""
         await self.initialize()
         embed = await self.build_embed()
         await interaction.response.edit_message(embed=embed, view=self)
+
+    def _role_mentions(self, role_ids: set[int]) -> str:
+        roles = (self.guild.get_role(rid) for rid in role_ids)
+        mentions = [role.mention for role in roles if role is not None]
+        return ", ".join(mentions) if mentions else "None configured"
 
     async def build_embed(self) -> discord.Embed:
         """Construct the dashboard status embed summarizing settings and module health."""
         settings = await self.bot.guild_repo.get(self.guild.id)
         roles = await self.bot.guild_repo.get_all_roles(self.guild.id)
 
-        prefix = settings.prefix if settings else "!"
+        prefix = settings.prefix if settings else self.bot.config.prefix
         modlog_channel = (
             self.guild.get_channel(settings.modlog_channel_id)
             if settings and settings.modlog_channel_id
@@ -107,22 +120,12 @@ class SettingsDashboardView(discord.ui.View):
             else None
         )
 
-        admin_role_mentions = [
-            self.guild.get_role(rid).mention
-            for rid in roles.get("admin", set())
-            if self.guild.get_role(rid)
+        module_lines = [
+            f"{spec.emoji} **{spec.label}**: "
+            f"{'🟢 Enabled' if self._module_states.get(spec.name, spec.default_enabled) else '🔴 Disabled'}"
+            f"\n-# {spec.description}"
+            for spec in MODULES.values()
         ]
-        mod_role_mentions = [
-            self.guild.get_role(rid).mention
-            for rid in roles.get("mod", set())
-            if self.guild.get_role(rid)
-        ]
-
-        module_lines = []
-        for mod in self.MODULE_NAMES:
-            enabled = self._module_states.get(mod, True)
-            status_indicator = "🟢 Enabled" if enabled else "🔴 Disabled"
-            module_lines.append(f"• **{mod.capitalize()}**: {status_indicator}")
 
         return make_embed(
             title=f"Server Settings Dashboard: {self.guild.name}",
@@ -138,23 +141,15 @@ class SettingsDashboardView(discord.ui.View):
                     welcome_channel.mention if welcome_channel else "None",
                     True,
                 ),
-                (
-                    "Administrator Roles",
-                    ", ".join(admin_role_mentions) if admin_role_mentions else "None configured",
-                    False,
-                ),
-                (
-                    "Moderator Roles",
-                    ", ".join(mod_role_mentions) if mod_role_mentions else "None configured",
-                    False,
-                ),
+                ("Administrator Roles", self._role_mentions(roles.get("admin", set())), False),
+                ("Moderator Roles", self._role_mentions(roles.get("mod", set())), False),
                 ("Feature Modules", "\n".join(module_lines), False),
             ],
-            footer="TG9 Settings Dashboard • Click toggle buttons to change module states",
+            footer="Tg9 Settings Dashboard • Click toggle buttons to change module states",
         )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Ensure only authorized administrators can interact with settings buttons."""
+        """Ensure only the administrator who opened the dashboard can use it."""
         if interaction.user.id != self.invoker_id:
             await interaction.response.send_message(
                 "You cannot interact with another administrator's settings dashboard.",
@@ -165,9 +160,7 @@ class SettingsDashboardView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         """Disable all dashboard buttons when timeout expires."""
-        for item in self.children:
-            if isinstance(item, discord.ui.Button):
-                item.disabled = True
+        disable_items(self)
         if self.message:
             with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(view=self)

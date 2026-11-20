@@ -7,8 +7,6 @@ from core.db.database import DatabaseManager
 from core.db.guilds import GuildRepository
 from core.db.models import (
     BlacklistEntry,
-    GuildModule,
-    GuildRole,
     GuildSettings,
     ModCase,
     ReminderRecord,
@@ -27,9 +25,7 @@ __all__ = [
     "BlacklistRepository",
     "CaseRepository",
     "DatabaseManager",
-    "GuildModule",
     "GuildRepository",
-    "GuildRole",
     "GuildSettings",
     "ModCase",
     "ReminderRecord",

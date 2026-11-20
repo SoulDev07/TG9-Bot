@@ -5,8 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import discord
+from discord.utils import MISSING
 
-type MessageableChannel = discord.TextChannel | discord.Thread | discord.VoiceChannel
+type MessageableChannel = (
+    discord.TextChannel | discord.Thread | discord.VoiceChannel | discord.StageChannel
+)
 
 
 async def purge_channel(
@@ -17,9 +20,12 @@ async def purge_channel(
     reason: str | None = None,
 ) -> int:
     """Purge a specified number of messages from a channel with optional filtering predicate."""
-    if not hasattr(channel, "purge"):
-        return 0
-    purged = await channel.purge(limit=amount, check=check, after=after, reason=reason)
+    purged = await channel.purge(
+        limit=amount,
+        check=check if check is not None else MISSING,
+        after=after,
+        reason=reason,
+    )
     return len(purged)
 
 

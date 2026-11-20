@@ -1,4 +1,4 @@
-"""TG9 Discord Bot - Main Entry Point."""
+"""Tg9 Discord Bot - Main Entry Point."""
 
 from __future__ import annotations
 
@@ -9,14 +9,13 @@ import platform
 import random
 import sys
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import discord
 from discord.ext import commands, tasks
 from discord.ext.commands import Context
 
-from core import exceptions
-from core.config import BotConfig, load_config
+from core.config import BotConfig
 from core.db import (
     BlacklistRepository,
     CaseRepository,
@@ -26,10 +25,12 @@ from core.db import (
     TempBanRepository,
     WarningRepository,
 )
-from core.embeds import error_embed, warning_embed
+from core.errors import handle_command_error, init_sentry, report_error
 from core.logger import get_logger, setup_logging
+from core.mentions import SAFE_MENTIONS
 from core.prefix import dynamic_prefix_resolver
 from core.tree import BotCommandTree
+from core.version import VERSION
 
 if TYPE_CHECKING:
     from discord import app_commands
@@ -38,12 +39,13 @@ logger = get_logger()
 
 intents = discord.Intents.default()
 intents.message_content = True
+intents.members = True
 intents.typing = False
 intents.voice_states = False
 
 
-class DiscordBot(commands.Bot):
-    """Core TG9 Bot instance managing cogs and lifecycle events."""
+class Tg9Bot(commands.Bot):
+    """Core Tg9 Bot instance managing cogs and lifecycle events."""
 
     def __init__(self, bot_config: BotConfig) -> None:
         member_cache_flags = discord.MemberCacheFlags.from_intents(intents)
@@ -57,6 +59,7 @@ class DiscordBot(commands.Bot):
             chunk_guilds_at_startup=False,
             member_cache_flags=member_cache_flags,
             max_messages=500,
+            allowed_mentions=SAFE_MENTIONS,
         )
         self.config: BotConfig = bot_config
         self.start_time: datetime = datetime.now(UTC)
@@ -84,12 +87,8 @@ class DiscordBot(commands.Bot):
                 try:
                     await self.load_extension(f"cogs.{extension}")
                     logger.info("extension_loaded", extension=extension)
-                except Exception as e:
-                    logger.error(
-                        "extension_load_failed",
-                        extension=extension,
-                        error=f"{type(e).__name__}: {e}",
-                    )
+                except Exception as exc:
+                    logger.error("extension_load_failed", extension=extension, exc_info=exc)
 
     @tasks.loop(minutes=60.0)
     async def status_task(self) -> None:
@@ -108,10 +107,9 @@ class DiscordBot(commands.Bot):
 
     async def setup_hook(self) -> None:
         """Initialize database schema, warm caches, and load cogs before connecting."""
-        bot_name = self.user.name if self.user else "TG9-Bot"
         logger.info(
             "bot_starting",
-            bot_name=bot_name,
+            version=VERSION,
             discord_version=discord.__version__,
             python_version=platform.python_version(),
             system=f"{platform.system()} {platform.release()}",
@@ -131,12 +129,19 @@ class DiscordBot(commands.Bot):
         await self.db.close()
         await super().close()
 
+    async def purge_guild_data(self, guild_id: int) -> None:
+        """Permanently delete everything stored for a guild and drop its caches."""
+        await self.guild_repo.delete_guild_data(guild_id)
+        await self.warning_repo.invalidate_guild(guild_id)
+        logger.info("guild_data_deleted", guild_id=guild_id)
+
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """Provision default settings when joining a new server."""
         settings = await self.guild_repo.get_or_create(
             guild.id,
             default_prefix=self.config.prefix,
         )
+        await self.guild_repo.mark_rejoined(guild.id)
         logger.info(
             "guild_joined",
             guild_name=guild.name,
@@ -146,11 +151,13 @@ class DiscordBot(commands.Bot):
         )
 
     async def on_guild_remove(self, guild: discord.Guild) -> None:
-        """Handle departure from a guild."""
+        """Start the data-retention clock when the bot leaves a guild."""
+        await self.guild_repo.mark_left(guild.id)
         logger.info(
             "guild_removed",
             guild_name=guild.name,
             guild_id=guild.id,
+            retention_days=self.config.data_retention_days,
         )
 
     async def on_message(self, message: discord.Message) -> None:
@@ -166,11 +173,10 @@ class DiscordBot(commands.Bot):
         """Audit log successful prefix and hybrid command executions."""
         if not ctx.command:
             return
-        executed_command = ctx.command.qualified_name
 
         logger.info(
             "command_executed",
-            command=executed_command,
+            command=ctx.command.qualified_name,
             guild=ctx.guild.name if ctx.guild else "DM",
             guild_id=ctx.guild.id if ctx.guild else None,
             channel_id=ctx.channel.id,
@@ -181,7 +187,7 @@ class DiscordBot(commands.Bot):
     async def on_app_command_completion(
         self,
         interaction: discord.Interaction,
-        command: app_commands.Command | app_commands.ContextMenu,
+        command: app_commands.Command[Any, ..., Any] | app_commands.ContextMenu,
     ) -> None:
         """Audit log successful slash command executions."""
         logger.info(
@@ -194,97 +200,20 @@ class DiscordBot(commands.Bot):
             user_id=interaction.user.id,
         )
 
-    async def on_command_error(self, ctx: Context, error: Exception) -> None:
-        """Centralized error handling and messaging for prefix/hybrid commands."""
-        actual_error = getattr(error, "original", error)
+    async def on_command_error(self, ctx: Context, error: commands.CommandError) -> None:  # type: ignore[override]
+        """Centralized error handling for prefix and hybrid commands."""
+        await handle_command_error(ctx, error)
 
-        match actual_error:
-            case commands.CommandNotFound():
-                return
-
-            case commands.MissingRequiredArgument() as err:
-                embed = error_embed(description=str(err).capitalize())
-
-            case commands.BadArgument() as err:
-                embed = error_embed(title="Invalid Argument", description=str(err))
-
-            case commands.MissingPermissions() as err:
-                missing_perms = ", ".join(err.missing_permissions)
-                embed = error_embed(
-                    description=(
-                        f"You are missing permission `{missing_perms}` to execute this command!"
-                    )
-                )
-
-            case commands.BotMissingPermissions() as err:
-                missing_perms = ", ".join(err.missing_permissions)
-                embed = error_embed(
-                    description=(
-                        f"I am missing permission `{missing_perms}` to execute this command!"
-                    )
-                )
-
-            case commands.CommandOnCooldown() as err:
-                minutes, seconds = divmod(err.retry_after, 60)
-                hours, minutes = divmod(minutes, 60)
-                hours %= 24
-                time_parts: list[str] = []
-                if round(hours) > 0:
-                    time_parts.append(f"{round(hours)} hours")
-                if round(minutes) > 0:
-                    time_parts.append(f"{round(minutes)} minutes")
-                time_parts.append(f"{round(seconds)} seconds")
-
-                embed = warning_embed(
-                    title="Cooldown!",
-                    description=f"You can use this command again in {' '.join(time_parts)}.",
-                )
-
-            case exceptions.ModuleDisabled() as err:
-                embed = error_embed(
-                    title="Module Disabled",
-                    description=(
-                        f"The **{err.module_name.capitalize()}** module is currently disabled "
-                        "on this server."
-                    ),
-                )
-
-            case exceptions.UserNotOwner():
-                embed = error_embed(description="You are not the owner of this bot!")
-
-            case exceptions.UserNotGuildOwner():
-                embed = error_embed(
-                    title="Server Owner Only",
-                    description="You must be the server owner to execute this command!",
-                )
-
-            case exceptions.MissingRoleOrPermission() as err:
-                embed = error_embed(
-                    title="Permission Denied",
-                    description=str(err),
-                )
-
-            case exceptions.HierarchyError() as err:
-                embed = error_embed(
-                    title="Hierarchy Violation",
-                    description=str(err),
-                )
-
-            case _:
-                logger.error(
-                    "command_error",
-                    command=ctx.command.qualified_name if ctx.command else "unknown",
-                    error=str(actual_error),
-                )
-                raise actual_error
-
-        with contextlib.suppress(discord.HTTPException):
-            await ctx.send(embed=embed)
+    async def on_error(self, event_method: str, /, *args: Any, **kwargs: Any) -> None:
+        """Report exceptions raised inside event listeners (these have no user to notify)."""
+        error = sys.exc_info()[1]
+        if error is not None:
+            report_error(error, source="event", command=event_method)
 
 
 async def main() -> None:
     """Application entrypoint managing lifecycle and configuration."""
-    bot_config = load_config()
+    bot_config = BotConfig()
     setup_logging(
         log_level=bot_config.log_level,
         json_logs=bot_config.json_logs,
@@ -298,7 +227,15 @@ async def main() -> None:
         )
         sys.exit(1)
 
-    async with DiscordBot(bot_config=bot_config) as bot:
+    sentry_active = init_sentry(
+        bot_config.sentry_dsn,
+        release=VERSION,
+        environment=bot_config.environment,
+        secrets=(token,),
+    )
+    logger.info("error_tracking", sentry_enabled=sentry_active)
+
+    async with Tg9Bot(bot_config=bot_config) as bot:
         await bot.start(token)
 
 
@@ -308,7 +245,5 @@ if __name__ == "__main__":
             import uvloop
 
             uvloop.install()
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(main())
-    except KeyboardInterrupt:
-        pass

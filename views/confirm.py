@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import discord
 
+from views.utils import disable_items
+
 
 class ConfirmView(discord.ui.View):
     """Interactive confirmation dialog with Confirm and Cancel action buttons."""
@@ -42,9 +44,7 @@ class ConfirmView(discord.ui.View):
     ) -> None:
         """Handle confirmation."""
         self.value = True
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)
         await interaction.response.edit_message(view=self)
         self.stop()
 
@@ -56,15 +56,11 @@ class ConfirmView(discord.ui.View):
     ) -> None:
         """Handle cancellation."""
         self.value = False
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)
         await interaction.response.edit_message(view=self)
         self.stop()
 
     async def on_timeout(self) -> None:
         """Disable buttons upon interaction timeout."""
         self.value = False
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)

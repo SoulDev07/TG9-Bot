@@ -1,68 +1,42 @@
-"""Role hierarchy validation rules and permission checking functions."""
+"""Role hierarchy validation for moderation actions."""
 
 from __future__ import annotations
 
-import discord
-from discord.ext.commands import Context
+from typing import TYPE_CHECKING
 
-from core.config import get_config
+import discord
+
 from core.exceptions import HierarchyError
 
+if TYPE_CHECKING:
+    from core.context import GuildContext
 
-def validate_hierarchy(ctx: Context, target: discord.Member) -> None:
-    """Execute all role hierarchy rules against the target member.
+
+def validate_hierarchy(ctx: GuildContext, target: discord.Member) -> None:
+    """Check that the invoker and the bot may act on ``target``.
 
     Raises:
-        HierarchyError: If any hierarchy constraint is violated.
+        HierarchyError: If the target is protected or outranks the invoker or the bot.
     """
-    if not ctx.guild:
-        return
+    guild = ctx.guild
+    author = ctx.author
 
-    if target.id == ctx.guild.owner_id:
+    if target.id == guild.owner_id:
         raise HierarchyError("You cannot perform moderation actions against the server owner.")
-
-    if target.id == ctx.bot.user.id:
+    if target.id == guild.me.id:
         raise HierarchyError("I cannot perform moderation actions against myself.")
-
-    if target.id == ctx.author.id:
+    if target.id == author.id:
         raise HierarchyError("You cannot perform moderation actions against yourself.")
 
-    bot_config = getattr(ctx.bot, "config", None) or get_config()
-    is_owner_invoker = bot_config.is_owner(ctx.author.id)
-    is_guild_owner = ctx.author.id == ctx.guild.owner_id
-
-    author_member = (
-        ctx.author
-        if isinstance(ctx.author, discord.Member)
-        else ctx.guild.get_member(ctx.author.id)
-    )
-    author_top_role = getattr(author_member, "top_role", None)
-    target_top_role = getattr(target, "top_role", None)
-
-    if (
-        not (is_owner_invoker or is_guild_owner)
-        and author_top_role
-        and target_top_role
-        and author_top_role <= target_top_role
-    ):
+    can_override = ctx.bot.config.is_owner(author.id) or author.id == guild.owner_id
+    if not can_override and author.top_role <= target.top_role:
         raise HierarchyError(
-            f"Your highest role ({author_top_role.mention}) must be strictly higher than "
-            f"{target.mention}'s highest role ({target_top_role.mention})."
+            f"Your highest role ({author.top_role.mention}) must be strictly higher than "
+            f"{target.mention}'s highest role ({target.top_role.mention})."
         )
 
-    bot_member = ctx.guild.me or (ctx.bot.user and ctx.guild.get_member(ctx.bot.user.id))
-    bot_top_role = getattr(bot_member, "top_role", None)
-    if bot_top_role and target_top_role and bot_top_role <= target_top_role:
+    if guild.me.top_role <= target.top_role:
         raise HierarchyError(
-            f"My highest role ({bot_top_role.mention}) must be strictly higher than "
-            f"{target.mention}'s highest role ({target_top_role.mention}) to take action."
+            f"My highest role ({guild.me.top_role.mention}) must be strictly higher than "
+            f"{target.mention}'s highest role ({target.top_role.mention}) to take action."
         )
-
-
-def can_moderate(ctx: Context, target: discord.Member) -> tuple[bool, str | None]:
-    """Check if the context author can moderate the target without raising."""
-    try:
-        validate_hierarchy(ctx, target)
-        return True, None
-    except HierarchyError as exc:
-        return False, str(exc)

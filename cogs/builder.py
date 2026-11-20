@@ -6,15 +6,15 @@ from typing import TYPE_CHECKING
 
 import discord
 from discord.ext import commands
-from discord.ext.commands import Context
 
 from core import checks
+from core.context import GuildContext
 from core.embeds import error_embed, success_embed
 from core.logger import get_logger
 from views.builder import EmbedBuilderView
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 logger = get_logger()
 
@@ -22,7 +22,7 @@ logger = get_logger()
 class Builder(commands.Cog, name="builder"):
     """Interactive Embed Builder & Message Editor"""
 
-    def __init__(self, bot: DiscordBot):
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     @commands.hybrid_command(
@@ -31,9 +31,10 @@ class Builder(commands.Cog, name="builder"):
         description="Launch the interactive modal-based embed builder with live preview",
     )
     @discord.app_commands.describe(title="Optional initial title for the embed")
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def builder(self, ctx: Context, *, title: str | None = None):
+    async def builder(self, ctx: GuildContext, *, title: str | None = None):
         """Launch the interactive modal-based embed builder with live preview."""
         initial_embed = discord.Embed(
             title=title or "New Embed",
@@ -53,9 +54,10 @@ class Builder(commands.Cog, name="builder"):
         name="edit",
         description="Edit past messages or embeds sent by the bot",
     )
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def edit_group(self, ctx: Context):
+    async def edit_group(self, ctx: GuildContext):
         """Manage and edit messages previously sent by the bot."""
         if ctx.invoked_subcommand is None:
             embed = error_embed(
@@ -79,9 +81,9 @@ class Builder(commands.Cog, name="builder"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def edit_message_cmd(
+    async def edit_message(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         message_id: int,
         *,
         new_content: str,
@@ -114,7 +116,7 @@ class Builder(commands.Cog, name="builder"):
             )
             return
 
-        if target_msg.author.id != self.bot.user.id:
+        if target_msg.author.id != ctx.guild.me.id:
             await ctx.send(
                 embed=error_embed(description="I can only edit messages sent by me."),
                 ephemeral=True,
@@ -151,9 +153,9 @@ class Builder(commands.Cog, name="builder"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def edit_embed_cmd(
+    async def edit_embed(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         message_id: int,
         channel: discord.TextChannel | None = None,
     ):
@@ -184,7 +186,7 @@ class Builder(commands.Cog, name="builder"):
             )
             return
 
-        if target_msg.author.id != self.bot.user.id:
+        if target_msg.author.id != ctx.guild.me.id:
             await ctx.send(
                 embed=error_embed(description="I can only edit embeds sent by me."),
                 ephemeral=True,
@@ -215,6 +217,5 @@ class Builder(commands.Cog, name="builder"):
         view.message = msg
 
 
-async def setup(bot: DiscordBot):
-    """Register Builder cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Builder(bot))

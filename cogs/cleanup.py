@@ -7,11 +7,12 @@ from typing import TYPE_CHECKING
 
 import discord
 from discord.ext import commands
-from discord.ext.commands import Context
 
-from core import checks, exceptions
+from core import checks
+from core.context import GuildContext
 from core.embeds import error_embed, success_embed
 from core.logger import get_logger
+from core.modules import ModuleCog
 from services.cleanup import (
     purge_bot_messages,
     purge_channel,
@@ -23,27 +24,18 @@ from services.cleanup import (
 )
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 logger = get_logger()
 
 
-class Cleanup(commands.Cog, name="cleanup"):
+class Cleanup(ModuleCog, name="cleanup"):
     """Message Cleanup & Purge Commands"""
 
-    def __init__(self, bot: DiscordBot):
-        self.bot = bot
+    module_name = "cleanup"
 
-    async def cog_check(self, ctx: Context) -> bool:
-        """Verify the moderation module is enabled for the invoking guild."""
-        if not ctx.guild:
-            return True
-        if ctx.bot.config.is_owner(ctx.author.id) or ctx.author.guild_permissions.administrator:
-            return True
-        is_enabled = await ctx.bot.guild_repo.is_module_enabled(ctx.guild.id, "moderation")
-        if not is_enabled:
-            raise exceptions.ModuleDisabled("moderation")
-        return True
+    def __init__(self, bot: Tg9Bot):
+        self.bot = bot
 
     @commands.hybrid_group(
         name="purge",
@@ -52,9 +44,11 @@ class Cleanup(commands.Cog, name="cleanup"):
         invoke_without_command=True,
     )
     @discord.app_commands.describe(amount="Number of recent messages to purge (default: 10)")
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(manage_messages=True, read_message_history=True)
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge(self, ctx: Context, amount: int = 10):
+    async def purge(self, ctx: GuildContext, amount: int = 10):
         """Clean up recent messages in the current channel."""
         if ctx.invoked_subcommand is None:
             if amount < 1:
@@ -86,7 +80,7 @@ class Cleanup(commands.Cog, name="cleanup"):
     @discord.app_commands.describe(amount="Number of recent messages to purge (1 to 1000)")
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_messages_cmd(self, ctx: Context, amount: int = 10):
+    async def purge_messages(self, ctx: GuildContext, amount: int = 10):
         """Delete a specified number of recent messages."""
         if amount < 1:
             await ctx.send(
@@ -120,9 +114,9 @@ class Cleanup(commands.Cog, name="cleanup"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_user_cmd(
+    async def purge_user(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member | discord.User,
         amount: int = 100,
     ):
@@ -160,9 +154,9 @@ class Cleanup(commands.Cog, name="cleanup"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_bot_cmd(
+    async def purge_bot(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         amount: int = 100,
         prefix: str | None = None,
     ):
@@ -202,9 +196,9 @@ class Cleanup(commands.Cog, name="cleanup"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_contains_cmd(
+    async def purge_contains(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         text: str,
         amount: int = 100,
     ):
@@ -245,7 +239,7 @@ class Cleanup(commands.Cog, name="cleanup"):
     @discord.app_commands.describe(amount="Maximum number of messages to scan (default: 100)")
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_embeds_cmd(self, ctx: Context, amount: int = 100):
+    async def purge_embeds(self, ctx: GuildContext, amount: int = 100):
         """Delete messages containing rich link previews or embeds."""
         if amount < 1:
             await ctx.send(
@@ -276,7 +270,7 @@ class Cleanup(commands.Cog, name="cleanup"):
     @discord.app_commands.describe(amount="Maximum number of messages to scan (default: 100)")
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_files_cmd(self, ctx: Context, amount: int = 100):
+    async def purge_files(self, ctx: GuildContext, amount: int = 100):
         """Delete image spam or file attachments."""
         if amount < 1:
             await ctx.send(
@@ -310,9 +304,9 @@ class Cleanup(commands.Cog, name="cleanup"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def purge_after_cmd(
+    async def purge_after(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         message_id: str,
         limit: int = 500,
     ):
@@ -346,6 +340,5 @@ class Cleanup(commands.Cog, name="cleanup"):
         await ctx.send(embed=embed, delete_after=5)
 
 
-async def setup(bot: DiscordBot):
-    """Register Cleanup cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Cleanup(bot))

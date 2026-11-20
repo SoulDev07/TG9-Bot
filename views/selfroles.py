@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import discord
 
+from core.context import bot_from
 from core.embeds import error_embed, info_embed, make_embed, success_embed
 from core.logger import get_logger
 
@@ -150,7 +151,7 @@ class PersistentSelfRoleView(discord.ui.View):
             )
             return
 
-        bot = interaction.client
+        bot = bot_from(interaction)
         role_ids = await bot.guild_repo.get_roles(guild.id, "selfrole")
 
         if not role_ids:

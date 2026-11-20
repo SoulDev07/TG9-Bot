@@ -10,24 +10,27 @@ from typing import TYPE_CHECKING
 import discord
 import humanize
 from discord.ext import commands, tasks
-from discord.ext.commands import Context
 
 from core import checks
+from core.context import BotContext, GuildContext
 from core.db.models import ReminderRecord
 from core.embeds import error_embed, info_embed, make_embed, success_embed
 from core.logger import get_logger
+from core.modules import ModuleCog
 from core.time import format_duration, parse_duration
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 logger = get_logger()
 
 
-class Reminders(commands.Cog, name="reminders"):
+class Reminders(ModuleCog, name="reminders"):
     """User Reminders & Scheduled Broadcasts"""
 
-    def __init__(self, bot: DiscordBot):
+    module_name = "reminders"
+
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     async def cog_load(self) -> None:
@@ -53,7 +56,6 @@ class Reminders(commands.Cog, name="reminders"):
 
     @reminder_worker.before_loop
     async def before_reminder_worker(self) -> None:
-        """Wait until bot cache is ready before polling reminders."""
         await self.bot.wait_until_ready()
 
     async def _deliver_reminder(self, reminder: ReminderRecord, now: datetime) -> None:
@@ -68,7 +70,6 @@ class Reminders(commands.Cog, name="reminders"):
                 if isinstance(chan, discord.TextChannel | discord.Thread):
                     target_channel = chan
 
-        created_ts = int(reminder.created_at.timestamp())
         embed = make_embed(
             title="⏰ Reminder Alert!",
             description=reminder.message,
@@ -126,7 +127,7 @@ class Reminders(commands.Cog, name="reminders"):
     )
     async def remindme(
         self,
-        ctx: Context,
+        ctx: BotContext,
         duration: str,
         *,
         message: str,
@@ -168,7 +169,7 @@ class Reminders(commands.Cog, name="reminders"):
             remind_at=remind_at,
         )
 
-        delivery_target = "Direct Message" if (dm or not ctx.guild) else ctx.channel.mention
+        delivery_target = "Direct Message" if (dm or not ctx.guild) else f"<#{ctx.channel.id}>"
         embed = success_embed(
             title="⏰ Reminder Set!",
             description=(
@@ -190,11 +191,12 @@ class Reminders(commands.Cog, name="reminders"):
         message="Message content for the recurring broadcast",
         channel="Channel to broadcast in (defaults to current channel)",
     )
+    @discord.app_commands.default_permissions(manage_guild=True)
     @commands.guild_only()
     @checks.mod_or_permissions(manage_guild=True)
     async def remindrepeat(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         interval: str,
         *,
         message: str,
@@ -253,13 +255,13 @@ class Reminders(commands.Cog, name="reminders"):
         aliases=["remindlist"],
         description="Inspect and manage your active reminders",
     )
-    async def reminders(self, ctx: Context):
+    async def reminders(self, ctx: BotContext):
         """Inspect and manage your active reminders."""
         if ctx.invoked_subcommand is None:
             await self.reminders_list(ctx)
 
     @reminders.command(name="list", description="List all your currently pending reminders")
-    async def reminders_list(self, ctx: Context):
+    async def reminders_list(self, ctx: BotContext):
         """List all your currently pending reminders."""
         user_reminders = await self.bot.reminder_repo.get_user_reminders(ctx.author.id)
         if not user_reminders:
@@ -300,7 +302,7 @@ class Reminders(commands.Cog, name="reminders"):
 
     @reminders.command(name="delete", description="Cancel and remove an active reminder by ID")
     @discord.app_commands.describe(reminder_id="The numeric ID of the reminder to cancel")
-    async def reminders_delete(self, ctx: Context, reminder_id: int):
+    async def reminders_delete(self, ctx: BotContext, reminder_id: int):
         """Cancel and remove an active reminder by ID."""
         reminder = await self.bot.reminder_repo.get_reminder(reminder_id)
         if not reminder:
@@ -314,7 +316,8 @@ class Reminders(commands.Cog, name="reminders"):
         is_owner = self.bot.config.is_owner(ctx.author.id)
         is_creator = reminder.user_id == ctx.author.id
         is_guild_admin = (
-            ctx.guild
+            isinstance(ctx.author, discord.Member)
+            and ctx.guild
             and ctx.author.guild_permissions.administrator
             and reminder.guild_id == ctx.guild.id
         )
@@ -335,6 +338,5 @@ class Reminders(commands.Cog, name="reminders"):
         await ctx.send(embed=embed)
 
 
-async def setup(bot: DiscordBot):
-    """Register Reminders cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Reminders(bot))

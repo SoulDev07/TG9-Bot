@@ -1,19 +1,40 @@
-"""Repository handling per-guild settings, modules, and roles using aiocache."""
+"""Repository handling per-guild settings, modules, roles and data retention."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+import aiosqlite
 from aiocache import SimpleMemoryCache
 
 from core.db.base import BaseRepository
-from core.db.models import GuildModuleFlag, GuildSettings
+from core.db.models import GuildSettings
+from core.modules import MODULES
 
 if TYPE_CHECKING:
     import discord
 
     from core.db.database import DatabaseManager
+
+ROLE_TYPES = ("admin", "mod", "selfrole")
+
+# Tables whose rows are owned by a single guild, deleted wholesale by ``delete_guild_data``.
+# ``guild_settings`` is last; its ON DELETE CASCADE clears ``guild_modules`` and ``guild_roles``.
+_GUILD_SCOPED_TABLES = (
+    "mod_cases",
+    "temp_bans",
+    "warning_settings",
+    "warning_reasons",
+    "warning_actions",
+    "warnings",
+    "reminders",
+    "guild_settings",
+)
+
+
+def _parse_dt(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
 
 
 class GuildRepository(BaseRepository):
@@ -24,6 +45,19 @@ class GuildRepository(BaseRepository):
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
         self._cache = SimpleMemoryCache(ttl=300)
+
+    @staticmethod
+    def _row_to_settings(row: aiosqlite.Row) -> GuildSettings:
+        return GuildSettings(
+            guild_id=row["guild_id"],
+            prefix=row["prefix"],
+            modlog_channel_id=row["modlog_channel_id"],
+            welcome_channel_id=row["welcome_channel_id"],
+            welcome_message=row["welcome_message"],
+            left_at=_parse_dt(row["left_at"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+        )
 
     async def get_prefix(self, guild_id: int, default: str = "!") -> str:
         """Fetch custom prefix from memory cache or database."""
@@ -50,19 +84,13 @@ class GuildRepository(BaseRepository):
                 (guild_id,),
             )
             row = await cursor.fetchone()
-            if not row:
-                return None
-            settings = GuildSettings(
-                guild_id=row["guild_id"],
-                prefix=row["prefix"],
-                modlog_channel_id=row["modlog_channel_id"],
-                welcome_channel_id=row["welcome_channel_id"],
-                created_at=datetime.fromisoformat(row["created_at"]),
-                updated_at=datetime.fromisoformat(row["updated_at"]),
-            )
-            await self._cache.set(cache_key, settings, ttl=300)
-            await self._cache.set(f"prefix:{guild_id}", settings.prefix, ttl=600)
-            return settings
+        if not row:
+            return None
+
+        settings = self._row_to_settings(row)
+        await self._cache.set(cache_key, settings, ttl=300)
+        await self._cache.set(f"prefix:{guild_id}", settings.prefix, ttl=600)
+        return settings
 
     async def get_or_create(self, guild_id: int, default_prefix: str = "!") -> GuildSettings:
         """Fetch guild settings, or provision default records if first time seen."""
@@ -70,126 +98,96 @@ class GuildRepository(BaseRepository):
         if existing:
             return existing
 
-        now = datetime.now(UTC)
-        now_iso = now.isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         async with self.db.write() as conn:
             await conn.execute(
                 """
-                INSERT OR IGNORE INTO guild_settings
-                (guild_id, prefix, modlog_channel_id, welcome_channel_id, created_at, updated_at)
-                VALUES (?, ?, NULL, NULL, ?, ?)
+                INSERT OR IGNORE INTO guild_settings (guild_id, prefix, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
                 """,
                 (guild_id, default_prefix, now_iso, now_iso),
             )
-            for module in ("moderation", "fun", "general"):
+            for spec in MODULES.values():
                 await conn.execute(
                     """
                     INSERT OR IGNORE INTO guild_modules (guild_id, module, enabled)
-                    VALUES (?, ?, 1)
+                    VALUES (?, ?, ?)
                     """,
-                    (guild_id, module),
+                    (guild_id, spec.name, int(spec.default_enabled)),
                 )
             await conn.commit()
 
         settings = await self.get(guild_id)
-        if settings is not None:
-            return settings
+        assert settings is not None
+        return settings
 
-        new_settings = GuildSettings(
-            guild_id=guild_id,
-            prefix=default_prefix,
-            modlog_channel_id=None,
-            welcome_channel_id=None,
-            created_at=now,
-            updated_at=now,
-        )
-        await self._cache.set(f"guild_settings:{guild_id}", new_settings, ttl=300)
-        await self._cache.set(f"prefix:{guild_id}", default_prefix, ttl=600)
-        for module in ("moderation", "fun", "general"):
-            await self._cache.set(f"mod:{guild_id}:{module}", True, ttl=300)
-
-        return new_settings
-
-    async def update_prefix(self, guild_id: int, prefix: str) -> None:
-        """Update the custom prefix for a guild."""
+    async def _update_settings_column(self, guild_id: int, column: str, value: object) -> None:
+        """Set one ``guild_settings`` column (internal; ``column`` is never user input)."""
         now_iso = datetime.now(UTC).isoformat()
         async with self.db.write() as conn:
             await conn.execute(
-                """
-                UPDATE guild_settings
-                SET prefix = ?, updated_at = ?
-                WHERE guild_id = ?
-                """,
-                (prefix, now_iso, guild_id),
+                f"UPDATE guild_settings SET {column} = ?, updated_at = ? WHERE guild_id = ?",
+                (value, now_iso, guild_id),
             )
             await conn.commit()
         await self._cache.delete(f"guild_settings:{guild_id}")
+
+    async def update_prefix(self, guild_id: int, prefix: str) -> None:
+        """Update the custom prefix for a guild."""
+        await self._update_settings_column(guild_id, "prefix", prefix)
         await self._cache.set(f"prefix:{guild_id}", prefix, ttl=600)
 
     async def set_modlog_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Set or clear the designated moderation audit log channel."""
-        now_iso = datetime.now(UTC).isoformat()
-        async with self.db.write() as conn:
-            await conn.execute(
-                """
-                UPDATE guild_settings
-                SET modlog_channel_id = ?, updated_at = ?
-                WHERE guild_id = ?
-                """,
-                (channel_id, now_iso, guild_id),
-            )
-            await conn.commit()
-        await self._cache.delete(f"guild_settings:{guild_id}")
+        await self._update_settings_column(guild_id, "modlog_channel_id", channel_id)
 
     async def set_welcome_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Set or clear the welcome announcements channel."""
-        now_iso = datetime.now(UTC).isoformat()
-        async with self.db.write() as conn:
-            await conn.execute(
-                """
-                UPDATE guild_settings
-                SET welcome_channel_id = ?, updated_at = ?
-                WHERE guild_id = ?
-                """,
-                (channel_id, now_iso, guild_id),
-            )
-            await conn.commit()
-        await self._cache.delete(f"guild_settings:{guild_id}")
+        await self._update_settings_column(guild_id, "welcome_channel_id", channel_id)
+
+    async def set_welcome_message(self, guild_id: int, message: str | None) -> None:
+        """Set a custom welcome template, or clear it to restore the default."""
+        await self._update_settings_column(guild_id, "welcome_message", message)
 
     async def is_module_enabled(self, guild_id: int, module: str) -> bool:
         """Check whether a specific feature module is enabled in a guild."""
-        cache_key = f"mod:{guild_id}:{module.lower()}"
+        name = module.lower()
+        cache_key = f"mod:{guild_id}:{name}"
         cached = await self._cache.get(cache_key)
         if cached is not None:
             return cached
 
+        spec = MODULES.get(name)
+        default = spec.default_enabled if spec else True
         async with self.db.read() as conn:
             cursor = await conn.execute(
                 "SELECT enabled FROM guild_modules WHERE guild_id = ? AND module = ?",
-                (guild_id, module.lower()),
+                (guild_id, name),
             )
             row = await cursor.fetchone()
-            enabled = bool(row["enabled"]) if row is not None else True
-            await self._cache.set(cache_key, enabled, ttl=300)
-            return enabled
+        enabled = bool(row["enabled"]) if row is not None else default
+        await self._cache.set(cache_key, enabled, ttl=300)
+        return enabled
 
-    async def get_module_flags(self, guild_id: int) -> GuildModuleFlag:
-        """Fetch all enabled modules for a guild as a consolidated bitmask."""
-        flags = GuildModuleFlag.NONE
+    async def get_module_states(self, guild_id: int) -> dict[str, bool]:
+        """Fetch the enabled state of every registered module for a guild."""
+        states = {spec.name: spec.default_enabled for spec in MODULES.values()}
         async with self.db.read() as conn:
             cursor = await conn.execute(
                 "SELECT module, enabled FROM guild_modules WHERE guild_id = ?",
                 (guild_id,),
             )
-            rows = await cursor.fetchall()
-            for row in rows:
-                if row["enabled"]:
-                    flags |= GuildModuleFlag.from_name(row["module"])
-        return flags
+            for row in await cursor.fetchall():
+                if row["module"] in states:
+                    states[row["module"]] = bool(row["enabled"])
+        return states
 
     async def set_module_enabled(self, guild_id: int, module: str, enabled: bool) -> None:
         """Toggle an individual module on or off for a guild."""
-        normalized_module = module.lower()
+        name = module.lower()
+        if name not in MODULES:
+            raise ValueError(f"Unknown module: {module}")
+        await self.get_or_create(guild_id)
         async with self.db.write() as conn:
             await conn.execute(
                 """
@@ -197,13 +195,13 @@ class GuildRepository(BaseRepository):
                 VALUES (?, ?, ?)
                 ON CONFLICT(guild_id, module) DO UPDATE SET enabled = excluded.enabled
                 """,
-                (guild_id, normalized_module, int(enabled)),
+                (guild_id, name, int(enabled)),
             )
             await conn.commit()
-        await self._cache.set(f"mod:{guild_id}:{normalized_module}", enabled, ttl=300)
+        await self._cache.set(f"mod:{guild_id}:{name}", enabled, ttl=300)
 
     async def add_role(self, guild_id: int, role_id: int, role_type: str) -> None:
-        """Assign an administrative or moderator role to a guild."""
+        """Assign an administrative, moderator or self-assignable role to a guild."""
         normalized_type = role_type.lower()
         await self.get_or_create(guild_id)
 
@@ -220,7 +218,7 @@ class GuildRepository(BaseRepository):
         await self._cache.delete(f"roles:{guild_id}:{normalized_type}")
 
     async def remove_role(self, guild_id: int, role_id: int, role_type: str) -> bool:
-        """Remove a configured administrative or moderator role."""
+        """Remove a configured role."""
         normalized_type = role_type.lower()
         async with self.db.write() as conn:
             cursor = await conn.execute(
@@ -251,9 +249,9 @@ class GuildRepository(BaseRepository):
                 (guild_id, normalized_type),
             )
             rows = await cursor.fetchall()
-            role_ids = {row["role_id"] for row in rows}
-            await self._cache.set(cache_key, role_ids, ttl=300)
-            return set(role_ids)
+        role_ids = {row["role_id"] for row in rows}
+        await self._cache.set(cache_key, role_ids, ttl=300)
+        return set(role_ids)
 
     async def has_role_type(self, member: discord.Member, role_type: str) -> bool:
         """Check if a guild member has any configured role matching the role type."""
@@ -270,11 +268,61 @@ class GuildRepository(BaseRepository):
                 (guild_id,),
             )
             rows = await cursor.fetchall()
-            result: dict[str, set[int]] = {"admin": set(), "mod": set(), "selfrole": set()}
-            for row in rows:
-                rtype = row["role_type"].lower()
-                result.setdefault(rtype, set()).add(row["role_id"])
 
-            for rtype, rids in result.items():
-                await self._cache.set(f"roles:{guild_id}:{rtype}", set(rids), ttl=300)
-            return result
+        result: dict[str, set[int]] = {role_type: set() for role_type in ROLE_TYPES}
+        for row in rows:
+            result.setdefault(row["role_type"].lower(), set()).add(row["role_id"])
+
+        for rtype, rids in result.items():
+            await self._cache.set(f"roles:{guild_id}:{rtype}", set(rids), ttl=300)
+        return result
+
+    async def get_all_guild_ids(self) -> list[int]:
+        """Return every guild that has stored settings."""
+        async with self.db.read() as conn:
+            cursor = await conn.execute("SELECT guild_id FROM guild_settings")
+            return [row["guild_id"] for row in await cursor.fetchall()]
+
+    async def mark_left(self, guild_id: int, when: datetime | None = None) -> None:
+        """Record that the bot left a guild (first departure time wins)."""
+        stamp = (when or datetime.now(UTC)).isoformat()
+        async with self.db.write() as conn:
+            await conn.execute(
+                "UPDATE guild_settings SET left_at = COALESCE(left_at, ?) WHERE guild_id = ?",
+                (stamp, guild_id),
+            )
+            await conn.commit()
+        await self._cache.delete(f"guild_settings:{guild_id}")
+
+    async def mark_rejoined(self, guild_id: int) -> None:
+        """Clear the departure marker when the bot is (back) in a guild."""
+        async with self.db.write() as conn:
+            await conn.execute(
+                "UPDATE guild_settings SET left_at = NULL WHERE guild_id = ? AND left_at IS NOT NULL",
+                (guild_id,),
+            )
+            await conn.commit()
+        await self._cache.delete(f"guild_settings:{guild_id}")
+
+    async def get_guilds_left_before(self, cutoff: datetime) -> list[int]:
+        """Return guilds the bot left before ``cutoff`` (due for data deletion)."""
+        async with self.db.read() as conn:
+            cursor = await conn.execute(
+                "SELECT guild_id FROM guild_settings WHERE left_at IS NOT NULL AND left_at <= ?",
+                (cutoff.isoformat(),),
+            )
+            return [row["guild_id"] for row in await cursor.fetchall()]
+
+    async def delete_guild_data(self, guild_id: int) -> None:
+        """Permanently delete every row this bot stores for a guild, in one transaction."""
+        async with self.db.write() as conn:
+            for table in _GUILD_SCOPED_TABLES:
+                await conn.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
+            await conn.commit()
+
+        await self._cache.delete(f"guild_settings:{guild_id}")
+        await self._cache.delete(f"prefix:{guild_id}")
+        for name in MODULES:
+            await self._cache.delete(f"mod:{guild_id}:{name}")
+        for role_type in ROLE_TYPES:
+            await self._cache.delete(f"roles:{guild_id}:{role_type}")

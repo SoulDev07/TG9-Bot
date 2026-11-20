@@ -8,10 +8,10 @@ import discord
 from discord.ext import commands
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 
-async def dynamic_prefix_resolver(bot: DiscordBot, message: discord.Message) -> list[str]:
+async def dynamic_prefix_resolver(bot: Tg9Bot, message: discord.Message) -> list[str]:
     """Dynamically resolve command prefixes per guild with fallback to default."""
     default_prefix = bot.config.prefix
     if not message.guild:

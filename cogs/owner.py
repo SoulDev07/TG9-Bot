@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import discord
 from discord.ext import commands
-from discord.ext.commands import Context
 
 from core import checks
+from core.context import BotContext
 from core.embeds import error_embed, info_embed, make_embed, success_embed, warning_embed
 from core.logger import get_logger
+
+if TYPE_CHECKING:
+    from bot import Tg9Bot
 
 logger = get_logger()
 
@@ -16,12 +21,12 @@ logger = get_logger()
 class Owner(commands.Cog, name="owner"):
     """Owner Commands"""
 
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     @commands.command(name="sync")
     @checks.is_owner()
-    async def sync(self, ctx: Context, scope: str | None = None):
+    async def sync(self, ctx: BotContext, scope: str | None = None):
         """Sync application command tree across guild, global, or target guild scopes."""
         try:
             match scope:
@@ -113,7 +118,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="load")
     @checks.is_owner()
-    async def load_extension(self, ctx: Context, extension: str):
+    async def load_extension(self, ctx: BotContext, extension: str):
         """Load an extension module."""
         ext = extension if extension.startswith("cogs.") else f"cogs.{extension}"
         try:
@@ -134,7 +139,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="unload")
     @checks.is_owner()
-    async def unload_extension(self, ctx: Context, extension: str):
+    async def unload_extension(self, ctx: BotContext, extension: str):
         """Unload an extension module."""
         ext = extension if extension.startswith("cogs.") else f"cogs.{extension}"
         if ext == "cogs.owner":
@@ -163,7 +168,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="reload")
     @checks.is_owner()
-    async def reload_extension(self, ctx: Context, extension: str = "all"):
+    async def reload_extension(self, ctx: BotContext, extension: str = "all"):
         """Reload an extension module or all modules."""
         if extension.lower() == "all":
             loaded_extensions = list(self.bot.extensions.keys())
@@ -214,7 +219,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="cogs", aliases=["extensions"])
     @checks.is_owner()
-    async def list_cogs(self, ctx: Context):
+    async def list_cogs(self, ctx: BotContext):
         """List all currently loaded cogs and extensions."""
         cogs_list = []
         for name, cog in self.bot.cogs.items():
@@ -242,7 +247,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="shutdown", aliases=["sd", "sleep"])
     @checks.is_owner()
-    async def shutdown(self, ctx: Context):
+    async def shutdown(self, ctx: BotContext):
         """Terminate the bot process safely."""
         logger.info("shutdown_invoked", author=str(ctx.author))
         embed = success_embed(description="Shutting down...")
@@ -251,7 +256,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.group(name="blacklist")
     @checks.is_owner()
-    async def blacklist(self, ctx: Context):
+    async def blacklist(self, ctx: BotContext):
         """Manage global bot user blacklist."""
         if ctx.invoked_subcommand is None:
             entries = await self.bot.blacklist_repo.get_all()
@@ -266,7 +271,7 @@ class Owner(commands.Cog, name="owner"):
     @checks.is_owner()
     async def blacklist_add(
         self,
-        ctx: Context,
+        ctx: BotContext,
         user: discord.User | None = None,
         *,
         reason: str = "No reason specified",
@@ -314,7 +319,7 @@ class Owner(commands.Cog, name="owner"):
 
     @blacklist.command(name="remove")
     @checks.is_owner()
-    async def blacklist_remove(self, ctx: Context, user: discord.User | None = None):
+    async def blacklist_remove(self, ctx: BotContext, user: discord.User | None = None):
         """Remove a user from the global blacklist."""
         if user is None:
             embed = error_embed(
@@ -354,7 +359,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.group(name="status")
     @checks.is_owner()
-    async def status(self, ctx: Context):
+    async def status(self, ctx: BotContext):
         """Manage rotating presence statuses."""
         if ctx.invoked_subcommand is None:
             statuses = self.bot.config.statuses
@@ -366,7 +371,7 @@ class Owner(commands.Cog, name="owner"):
 
     @status.command(name="add")
     @checks.is_owner()
-    async def status_add(self, ctx: Context, sentence: str):
+    async def status_add(self, ctx: BotContext, sentence: str):
         """Add a status to rotating presence list."""
         if sentence in self.bot.config.statuses:
             embed = error_embed(
@@ -387,7 +392,7 @@ class Owner(commands.Cog, name="owner"):
 
     @status.command(name="remove")
     @checks.is_owner()
-    async def status_remove(self, ctx: Context, sentence: str):
+    async def status_remove(self, ctx: BotContext, sentence: str):
         """Remove a status from rotating presence list."""
         if sentence not in self.bot.config.statuses:
             embed = error_embed(
@@ -408,7 +413,7 @@ class Owner(commands.Cog, name="owner"):
 
     @status.command(name="set")
     @checks.is_owner()
-    async def status_set(self, ctx: Context, *, sentence: str):
+    async def status_set(self, ctx: BotContext, *, sentence: str):
         """Set immediate bot presence."""
         try:
             await ctx.bot.change_presence(
@@ -431,6 +436,5 @@ class Owner(commands.Cog, name="owner"):
             await ctx.send(embed=embed)
 
 
-async def setup(bot: commands.Bot):
-    """Register Owner cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Owner(bot))

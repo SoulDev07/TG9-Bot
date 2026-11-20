@@ -171,3 +171,8 @@ cython_debug/
 
 # Bot database storage
 data/
+
+# Local, community-specific configuration (copy config.example.json)
+config.json
+.env.*
+!.env.example

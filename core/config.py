@@ -1,6 +1,7 @@
 """Typed application configuration models using Pydantic Settings."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import (
@@ -28,13 +29,17 @@ class BotConfig(BaseSettings):
     prefix: str = "Tg9 "
     invite_link: str = ""
     owners: set[int] = Field(default_factory=set)
-    test_guild: int | None = None
-    guild_id: int | None = None
     statuses: list[str] = Field(default_factory=list)
     database_path: str = "data/tg9.db"
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     json_logs: bool = False
     sentry_dsn: str | None = None
+    environment: str = "production"
+    data_retention_days: int = Field(
+        default=30,
+        ge=1,
+        description="Days to keep a server's data after the bot leaves before deleting it",
+    )
 
     @classmethod
     def settings_customise_sources(
@@ -56,21 +61,3 @@ class BotConfig(BaseSettings):
     def is_owner(self, user_id: int) -> bool:
         """Check if a given user ID is an authorized bot owner."""
         return user_id in self.owners
-
-
-_config_instance: BotConfig | None = None
-
-
-def load_config() -> BotConfig:
-    """Load, validate, and cache the bot configuration."""
-    global _config_instance
-    _config_instance = BotConfig()
-    return _config_instance
-
-
-def get_config() -> BotConfig:
-    """Retrieve the cached configuration instance, loading if necessary."""
-    global _config_instance
-    if _config_instance is None:
-        return load_config()
-    return _config_instance

@@ -1,0 +1,11 @@
+{
+    "prefix": "!",
+    "invite_link": "https://discord.gg/your-support-invite",
+    "owners": [
+        123456789012345678
+    ],
+    "statuses": [
+        "!help",
+        "Moderating servers"
+    ]
+}

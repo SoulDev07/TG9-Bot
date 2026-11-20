@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from aiocache import SimpleMemoryCache
 
@@ -34,6 +34,11 @@ class WarningRepository(BaseRepository):
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
         self._cache = SimpleMemoryCache()
+
+    async def invalidate_guild(self, guild_id: int) -> None:
+        """Drop every cached entry for a guild (used after its data is deleted)."""
+        for prefix in ("warn_settings", "warn_actions", "warn_reasons"):
+            await self._cache.delete(f"{prefix}:{guild_id}")
 
     async def get_settings(self, guild_id: int) -> WarningSettings:
         """Fetch warning settings for a guild or return default configuration."""
@@ -288,7 +293,7 @@ class WarningRepository(BaseRepository):
                 ),
             )
             await conn.commit()
-            warning_id = cursor.lastrowid
+            warning_id = cast("int", cursor.lastrowid)
 
         return WarningRecord(
             id=warning_id,

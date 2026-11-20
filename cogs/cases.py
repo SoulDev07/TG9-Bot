@@ -7,44 +7,37 @@ from typing import TYPE_CHECKING
 
 import discord
 from discord.ext import commands
-from discord.ext.commands import Context
 
-from core import checks, exceptions
+from core import checks
+from core.context import GuildContext
 from core.embeds import error_embed, info_embed, modlog_case_embed, success_embed
 from core.logger import get_logger
+from core.modules import ModuleCog
 from services.moderation import edit_case_reason
 from views.cases import CaseHistoryPaginationView
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 logger = get_logger()
 
 
-class Cases(commands.Cog, name="cases"):
+class Cases(ModuleCog, name="cases"):
     """ModLog Case Management & Audit Search"""
 
-    def __init__(self, bot: DiscordBot):
-        self.bot = bot
+    module_name = "cases"
 
-    async def cog_check(self, ctx: Context) -> bool:
-        """Verify the moderation module is enabled for the invoking guild."""
-        if not ctx.guild:
-            return True
-        if ctx.bot.config.is_owner(ctx.author.id) or ctx.author.guild_permissions.administrator:
-            return True
-        is_enabled = await ctx.bot.guild_repo.is_module_enabled(ctx.guild.id, "moderation")
-        if not is_enabled:
-            raise exceptions.ModuleDisabled("moderation")
-        return True
+    def __init__(self, bot: Tg9Bot):
+        self.bot = bot
 
     @commands.hybrid_group(
         name="case",
         description="Manage and view individual moderation cases",
     )
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def case_group(self, ctx: Context):
+    async def case_group(self, ctx: GuildContext):
         """Manage and view individual moderation cases."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -60,7 +53,7 @@ class Cases(commands.Cog, name="cases"):
     @case_group.command(name="view", description="Look up details of a past moderation case")
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def case_view(self, ctx: Context, case_id: int):
+    async def case_view(self, ctx: GuildContext, case_id: int):
         """Look up details of a past moderation case."""
         case = await self.bot.case_repo.get_case(ctx.guild.id, case_id)
         if not case:
@@ -69,12 +62,12 @@ class Cases(commands.Cog, name="cases"):
             )
             return
 
-        target = ctx.guild.get_member(case.user_id)
+        target: discord.Member | discord.User | None = ctx.guild.get_member(case.user_id)
         if not target:
             with contextlib.suppress(discord.HTTPException):
                 target = await self.bot.fetch_user(case.user_id)
 
-        mod = ctx.guild.get_member(case.moderator_id)
+        mod: discord.Member | discord.User | None = ctx.guild.get_member(case.moderator_id)
         if not mod:
             with contextlib.suppress(discord.HTTPException):
                 mod = await self.bot.fetch_user(case.moderator_id)
@@ -88,7 +81,7 @@ class Cases(commands.Cog, name="cases"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def case_edit(self, ctx: Context, case_id: int, *, new_reason: str):
+    async def case_edit(self, ctx: GuildContext, case_id: int, *, new_reason: str):
         """Update the reason for a moderation case and edit its live audit log."""
         success, message, _ = await edit_case_reason(ctx, case_id, new_reason=new_reason)
         if success:
@@ -107,9 +100,10 @@ class Cases(commands.Cog, name="cases"):
         aliases=["infractions", "modlogs"],
         description="Search and view member moderation history",
     )
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def cases_group(self, ctx: Context):
+    async def cases_group(self, ctx: GuildContext):
         """Search and view member moderation history."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -124,7 +118,7 @@ class Cases(commands.Cog, name="cases"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def cases_user(self, ctx: Context, member: discord.Member | discord.User):
+    async def cases_user(self, ctx: GuildContext, member: discord.Member | discord.User):
         """Shows warning, kick, and ban history for a specific member with pagination."""
         cases = await self.bot.case_repo.get_cases_for_user(ctx.guild.id, member.id)
         if not cases:
@@ -143,10 +137,11 @@ class Cases(commands.Cog, name="cases"):
             page_size=5,
         )
         embed = view.build_embed()
-        message = await ctx.send(embed=embed, view=view if view.total_pages > 1 else None)
-        view.message = message
+        if view.total_pages > 1:
+            view.message = await ctx.send(embed=embed, view=view)
+        else:
+            await ctx.send(embed=embed)
 
 
-async def setup(bot: DiscordBot):
-    """Register Cases cog."""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Cases(bot))

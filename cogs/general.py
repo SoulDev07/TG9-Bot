@@ -5,22 +5,28 @@ from __future__ import annotations
 import platform
 import time
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import discord
 import humanize
 from discord.ext import commands
-from discord.ext.commands import Context
 
+from core.context import BotContext, GuildContext
 from core.embeds import error_embed, make_embed, success_embed
+from core.modules import ModuleCog
+from core.version import VERSION
 from views.poll import PollView
 
-BOT_VERSION = "2.0.0"
+if TYPE_CHECKING:
+    from bot import Tg9Bot
 
 
-class General(commands.Cog, name="general"):
+class General(ModuleCog, name="general"):
     """General Commands"""
 
-    def __init__(self, bot: commands.Bot):
+    module_name = "general"
+
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     @commands.hybrid_command(
@@ -28,10 +34,10 @@ class General(commands.Cog, name="general"):
         aliases=["botinfo", "stats"],
         description="Get bot information, status, and uptime",
     )
-    async def info(self, ctx: Context):
+    async def info(self, ctx: BotContext):
         """Get information and runtime statistics about the Bot."""
         now = datetime.now(UTC)
-        start_time = getattr(self.bot, "start_time", now)
+        start_time = self.bot.start_time
         uptime = humanize.naturaldelta(now - start_time)
 
         guilds_count = len(self.bot.guilds)
@@ -45,12 +51,12 @@ class General(commands.Cog, name="general"):
             prefix = self.bot.config.prefix
 
         embed = make_embed(
-            title="TG9 Bot: Status & Information",
+            title="Tg9 Bot: Status & Information",
             description="A modern, general-purpose Discord bot.",
-            author_name=self.bot.user.name if self.bot.user else "TG9",
+            author_name=self.bot.user.name if self.bot.user else "Tg9",
             author_icon=self.bot.user.display_avatar.url if self.bot.user else None,
             fields=[
-                ("Bot Version", f"`{BOT_VERSION}`", True),
+                ("Bot Version", f"`{VERSION}`", True),
                 ("discord.py", f"`v{discord.__version__}`", True),
                 ("Python", f"`v{platform.python_version()}`", True),
                 ("Prefix", f"`{prefix}`", True),
@@ -68,7 +74,7 @@ class General(commands.Cog, name="general"):
         aliases=["latency"],
         description="Check bot latency and gateway responsiveness",
     )
-    async def ping(self, ctx: Context):
+    async def ping(self, ctx: BotContext):
         """Check the bot's gateway latency and message roundtrip speed."""
         gateway_ms = round(self.bot.latency * 1000)
 
@@ -96,7 +102,7 @@ class General(commands.Cog, name="general"):
         description="View or set the custom command prefix for this server",
     )
     @commands.guild_only()
-    async def prefix(self, ctx: Context, *, new_prefix: str | None = None):
+    async def prefix(self, ctx: GuildContext, *, new_prefix: str | None = None):
         """View or configure the server command prefix."""
         settings = await self.bot.guild_repo.get_or_create(
             ctx.guild.id,
@@ -147,7 +153,7 @@ class General(commands.Cog, name="general"):
         aliases=["support"],
         description="Get support server invite link",
     )
-    async def server(self, ctx: Context):
+    async def server(self, ctx: BotContext):
         """Get the invite link for the bot's support server."""
         server_link = self.bot.config.invite_link
         if not server_link:
@@ -170,7 +176,7 @@ class General(commands.Cog, name="general"):
     )
     @discord.app_commands.describe(question="The question or topic for members to vote on")
     @commands.guild_only()
-    async def poll(self, ctx: Context, *, question: str):
+    async def poll(self, ctx: GuildContext, *, question: str):
         """Create an interactive button-based poll with live vote tallies."""
         view = PollView(question=question, creator=ctx.author)
         embed = view.build_embed()
@@ -183,7 +189,7 @@ class General(commands.Cog, name="general"):
         description="Get detailed user profile and member information",
     )
     @discord.app_commands.describe(member="The user or member to inspect (defaults to you)")
-    async def userinfo(self, ctx: Context, member: discord.Member | discord.User | None = None):
+    async def userinfo(self, ctx: BotContext, member: discord.Member | discord.User | None = None):
         """Get detailed profile and membership information about a user."""
         target = member or ctx.author
         created_ts = int(target.created_at.timestamp())
@@ -244,7 +250,7 @@ class General(commands.Cog, name="general"):
         description="Get detailed statistics and metrics about this server",
     )
     @commands.guild_only()
-    async def serverinfo(self, ctx: Context):
+    async def serverinfo(self, ctx: GuildContext):
         """Get detailed statistics and metrics about the current server."""
         guild = ctx.guild
         created_ts = int(guild.created_at.timestamp())
@@ -292,7 +298,7 @@ class General(commands.Cog, name="general"):
         description="Display full resolution avatar for a user",
     )
     @discord.app_commands.describe(user="The user whose avatar to view (defaults to you)")
-    async def avatar(self, ctx: Context, user: discord.User | discord.Member | None = None):
+    async def avatar(self, ctx: BotContext, user: discord.User | discord.Member | None = None):
         """Display full resolution avatar for a user."""
         target = user or ctx.author
         avatar_url = target.display_avatar.url
@@ -305,6 +311,5 @@ class General(commands.Cog, name="general"):
         await ctx.send(embed=embed)
 
 
-async def setup(bot: commands.Bot):
-    """Add General commands to cogs"""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(General(bot))

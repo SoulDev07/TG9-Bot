@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING
 import discord
 
 from core.embeds import make_embed, success_embed
+from views.utils import disable_items
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
     from core.db.models import GuildSettings
 
 
@@ -19,7 +20,7 @@ class SetupWizardView(discord.ui.View):
 
     def __init__(
         self,
-        bot: DiscordBot,
+        bot: Tg9Bot,
         guild: discord.Guild,
         invoker_id: int,
         initial_settings: GuildSettings,
@@ -71,7 +72,7 @@ class SetupWizardView(discord.ui.View):
                 ("🛡️ Administrator Role", admin_display, True),
                 ("⚔️ Moderator Role", mod_display, True),
             ],
-            footer="TG9 Setup Wizard • Changes will not apply until you click Save & Apply",
+            footer="Tg9 Setup Wizard • Changes will not apply until you click Save & Apply",
         )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -176,9 +177,7 @@ class SetupWizardView(discord.ui.View):
         if self.selected_mod_role_id is not None:
             await self.bot.guild_repo.add_role(guild_id, self.selected_mod_role_id, "mod")
 
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)
 
         confirmation_embed = success_embed(
             title="Configuration Saved!",
@@ -197,9 +196,7 @@ class SetupWizardView(discord.ui.View):
         button: discord.ui.Button,
     ) -> None:
         """Cancel wizard session without applying draft changes."""
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)
 
         cancel_embed = make_embed(
             title="Setup Cancelled",
@@ -211,9 +208,7 @@ class SetupWizardView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         """Disable all wizard selectors when timeout expires."""
-        for child in self.children:
-            if hasattr(child, "disabled"):
-                child.disabled = True
+        disable_items(self)
         if self.message:
             with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(view=self)

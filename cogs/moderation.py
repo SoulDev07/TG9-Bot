@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import discord
 import humanize
 from discord.ext import commands, tasks
-from discord.ext.commands import Context
 
-from core import checks, exceptions
+from core import checks
+from core.context import GuildContext
 from core.embeds import (
     EmbedColor,
     error_embed,
@@ -19,7 +18,10 @@ from core.embeds import (
     make_embed,
     success_embed,
 )
+from core.errors import report_error
 from core.logger import get_logger
+from core.mentions import mentions_for
+from core.modules import ModuleCog
 from core.time import format_duration, parse_duration
 from services.moderation import (
     ban_member,
@@ -36,15 +38,29 @@ from views.confirm import ConfirmView
 from views.selfroles import PersistentSelfRoleView, SelfRoleSelectView
 
 if TYPE_CHECKING:
-    from bot import DiscordBot
+    from bot import Tg9Bot
 
 logger = get_logger()
 
+DANGEROUS_ROLE_PERMISSIONS = discord.Permissions(
+    administrator=True,
+    manage_guild=True,
+    ban_members=True,
+    kick_members=True,
+    manage_roles=True,
+)
+"""Roles carrying any of these permissions cannot be made self-assignable."""
 
-class Moderation(commands.Cog, name="moderation"):
+TEMPBAN_RETRY_DELAY = timedelta(minutes=10)
+"""How long to wait before retrying an unban Discord refused (e.g. missing permission)."""
+
+
+class Moderation(ModuleCog, name="moderation"):
     """Core Moderation Commands"""
 
-    def __init__(self, bot: DiscordBot):
+    module_name = "moderation"
+
+    def __init__(self, bot: Tg9Bot):
         self.bot = bot
 
     async def cog_load(self) -> None:
@@ -60,55 +76,80 @@ class Moderation(commands.Cog, name="moderation"):
     async def tempban_unban_worker(self) -> None:
         """Periodic background worker checking and unbanning expired tempbans."""
         now = datetime.now(UTC)
-        expired = await self.bot.tempban_repo.get_expired_tempbans(now)
+        try:
+            expired = await self.bot.tempban_repo.get_expired_tempbans(now)
+        except Exception as exc:
+            report_error(exc, source="task", command="tempban_unban_worker")
+            return
+
         for guild_id, user_id, reason in expired:
-            guild = self.bot.get_guild(guild_id)
-            if guild:
-                with contextlib.suppress(
-                    discord.NotFound, discord.Forbidden, discord.HTTPException
-                ):
-                    unban_reason = f"Tempban expired: {reason}"
-                    await guild.unban(discord.Object(id=user_id), reason=unban_reason)
+            try:
+                await self._expire_tempban(guild_id, user_id, reason, now)
+            except Exception as exc:
+                report_error(
+                    exc,
+                    source="task",
+                    command="tempban_unban_worker",
+                    guild_id=guild_id,
+                    user_id=user_id,
+                )
+
+    async def _expire_tempban(
+        self, guild_id: int, user_id: int, reason: str, now: datetime
+    ) -> None:
+        """Unban one expired tempban; keep the record and retry later if Discord refuses."""
+        guild = self.bot.get_guild(guild_id)
+        if guild is None:
+            # The bot is no longer in this guild, so there is nothing left to unban.
             await self.bot.tempban_repo.remove_tempban(guild_id, user_id)
-            logger.info("tempban_expired_unbanned", guild_id=guild_id, user_id=user_id)
+            return
+
+        try:
+            await guild.unban(discord.Object(id=user_id), reason=f"Tempban expired: {reason}")
+        except discord.NotFound:
+            pass  # Already unbanned manually.
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            logger.warning(
+                "tempban_unban_failed",
+                guild_id=guild_id,
+                user_id=user_id,
+                error=str(exc),
+            )
+            await self.bot.tempban_repo.add_tempban(
+                guild_id, user_id, now + TEMPBAN_RETRY_DELAY, reason
+            )
+            return
+
+        await self.bot.tempban_repo.remove_tempban(guild_id, user_id)
+        logger.info("tempban_expired_unbanned", guild_id=guild_id, user_id=user_id)
 
     @tempban_unban_worker.before_loop
     async def before_tempban_worker(self) -> None:
-        """Wait until bot cache is ready before executing background unbans."""
         await self.bot.wait_until_ready()
-
-    async def cog_check(self, ctx: Context) -> bool:
-        """Verify the moderation module is enabled for the invoking guild."""
-        if not ctx.guild:
-            return True
-        if ctx.bot.config.is_owner(ctx.author.id) or ctx.author.guild_permissions.administrator:
-            return True
-        is_enabled = await ctx.bot.guild_repo.is_module_enabled(ctx.guild.id, "moderation")
-        if not is_enabled:
-            raise exceptions.ModuleDisabled("moderation")
-        return True
 
     @commands.hybrid_command(
         name="say",
         aliases=["echo"],
         description="The bot will say anything you want",
     )
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def say(self, ctx: Context, *, sentence: str):
+    async def say(self, ctx: GuildContext, *, sentence: str):
         """The bot will say anything you want."""
-        await ctx.send(sentence)
+        await ctx.send(sentence, allowed_mentions=mentions_for(ctx.author))
 
     @commands.hybrid_command(
         name="embed",
         description="The bot will say anything you want in embeds",
     )
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions(manage_messages=True)
-    async def embed(self, ctx: Context, *, sentence: str):
+    async def embed(self, ctx: GuildContext, *, sentence: str):
         """The bot will say anything you want in embeds."""
         embed = success_embed(description=sentence)
-        await ctx.send(embed=embed)
+        await ctx.send(embed=embed, allowed_mentions=mentions_for(ctx.author))
 
     @commands.hybrid_command(
         name="timeout",
@@ -120,11 +161,13 @@ class Moderation(commands.Cog, name="moderation"):
         duration="Duration of timeout (e.g. '10m', '1h', '1d', max: 28 days)",
         reason="Reason for the timeout",
     )
+    @discord.app_commands.default_permissions(moderate_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(moderate_members=True)
     @checks.mod_or_permissions(moderate_members=True)
     async def timeout(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member,
         duration: str = "1h",
         *,
@@ -140,7 +183,7 @@ class Moderation(commands.Cog, name="moderation"):
             await ctx.send(embed=embed)
             return
 
-        if parsed_delta.total_seconds() > 2419200:
+        if parsed_delta > timedelta(days=28):
             embed = error_embed(
                 title="Invalid Duration",
                 description="Timeout duration cannot exceed 28 days.",
@@ -148,28 +191,18 @@ class Moderation(commands.Cog, name="moderation"):
             await ctx.send(embed=embed)
             return
 
-        try:
-            case, readable_dur = await timeout_member(ctx, member, parsed_delta, reason)
-            embed = success_embed(
-                title="Member Timed Out",
-                description=f"**{member}** was timed out by **{ctx.author}**! (Case #{case.case_number})",
-                fields=[
-                    ("Duration", readable_dur, True),
-                    ("Reason", reason, False),
-                ],
-            )
-            await ctx.send(embed=embed)
-        except exceptions.HierarchyError as e:
-            embed = error_embed(title="Hierarchy Error", description=str(e))
-            await ctx.send(embed=embed)
-        except discord.Forbidden:
-            embed = error_embed(
-                description=(
-                    f"An error occurred while trying to timeout {member.mention}. "
-                    "Make sure my role is higher than the target member's highest role."
-                )
-            )
-            await ctx.send(embed=embed)
+        case, readable_dur = await timeout_member(ctx, member, parsed_delta, reason)
+        embed = success_embed(
+            title="Member Timed Out",
+            description=(
+                f"**{member}** was timed out by **{ctx.author}**! (Case #{case.case_number})"
+            ),
+            fields=[
+                ("Duration", readable_dur, True),
+                ("Reason", reason, False),
+            ],
+        )
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command(
         name="untimeout",
@@ -180,101 +213,69 @@ class Moderation(commands.Cog, name="moderation"):
         member="The member whose timeout to revoke",
         reason="Reason for removing the timeout",
     )
+    @discord.app_commands.default_permissions(moderate_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(moderate_members=True)
     @checks.mod_or_permissions(moderate_members=True)
     async def untimeout(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member,
         *,
         reason: str = "Timeout removed",
     ):
         """Remove a temporary timeout from a member."""
-        try:
-            case = await untimeout_member(ctx, member, reason)
-            embed = success_embed(
-                title="Timeout Revoked",
-                description=f"Timeout removed for **{member}** by **{ctx.author}**! (Case #{case.case_number})",
-                fields=[("Reason", reason, False)],
-            )
-            await ctx.send(embed=embed)
-        except exceptions.HierarchyError as e:
-            embed = error_embed(title="Hierarchy Error", description=str(e))
-            await ctx.send(embed=embed)
-        except discord.Forbidden:
-            embed = error_embed(
-                description=(
-                    f"An error occurred while removing timeout for {member.mention}. "
-                    "Make sure my role is higher than the target member's highest role."
-                )
-            )
-            await ctx.send(embed=embed)
+        case = await untimeout_member(ctx, member, reason)
+        embed = success_embed(
+            title="Timeout Revoked",
+            description=(
+                f"Timeout removed for **{member}** by **{ctx.author}**! (Case #{case.case_number})"
+            ),
+            fields=[("Reason", reason, False)],
+        )
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command(name="kick", description="Kick a user out of the server")
+    @discord.app_commands.default_permissions(kick_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(kick_members=True)
     @checks.mod_or_permissions(kick_members=True)
     async def kick(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member,
         *,
         reason: str = "Not specified",
     ):
         """Kick a user out of the server."""
-        try:
-            case = await kick_member(ctx, member, reason)
-            embed = success_embed(
-                title="User Kicked!",
-                description=(
-                    f"**{member}** was kicked by **{ctx.author}**! (Case #{case.case_number})"
-                ),
-                fields=[("Reason", reason, False)],
-            )
-            await ctx.send(embed=embed)
-        except exceptions.HierarchyError as e:
-            embed = error_embed(title="Hierarchy Error", description=str(e))
-            await ctx.send(embed=embed)
-        except discord.Forbidden:
-            embed = error_embed(
-                description=(
-                    f"An error occurred while trying to kick {member.mention}. "
-                    "Make sure my role is higher than the member you want to kick."
-                )
-            )
-            await ctx.send(embed=embed)
+        case = await kick_member(ctx, member, reason)
+        embed = success_embed(
+            title="User Kicked!",
+            description=f"**{member}** was kicked by **{ctx.author}**! (Case #{case.case_number})",
+            fields=[("Reason", reason, False)],
+        )
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command(name="ban", description="Bans a user from the server")
+    @discord.app_commands.default_permissions(ban_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(ban_members=True)
     @checks.mod_or_permissions(ban_members=True)
     async def ban(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member,
         *,
         reason: str = "Not specified",
     ):
         """Bans a user from the server."""
-        try:
-            case = await ban_member(ctx, member, reason)
-            embed = success_embed(
-                title="User Banned!",
-                description=(
-                    f"**{member}** was banned by **{ctx.author}**! (Case #{case.case_number})"
-                ),
-                fields=[("Reason", reason, False)],
-            )
-            await ctx.send(embed=embed)
-        except exceptions.HierarchyError as e:
-            embed = error_embed(title="Hierarchy Error", description=str(e))
-            await ctx.send(embed=embed)
-        except discord.Forbidden:
-            embed = error_embed(
-                description=(
-                    f"An error occurred while trying to ban {member.mention}. "
-                    "Make sure my role is higher than the member you want to ban."
-                )
-            )
-            await ctx.send(embed=embed)
+        case = await ban_member(ctx, member, reason)
+        embed = success_embed(
+            title="User Banned!",
+            description=f"**{member}** was banned by **{ctx.author}**! (Case #{case.case_number})",
+            fields=[("Reason", reason, False)],
+        )
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command(
         name="softban",
@@ -285,11 +286,13 @@ class Moderation(commands.Cog, name="moderation"):
         days="Days of message history to purge (1 to 7, default: 1)",
         reason="Reason for the softban",
     )
+    @discord.app_commands.default_permissions(ban_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(ban_members=True)
     @checks.mod_or_permissions(ban_members=True)
     async def softban(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member,
         days: int = 1,
         *,
@@ -321,11 +324,13 @@ class Moderation(commands.Cog, name="moderation"):
         duration="Duration of the ban (e.g., 1h, 1d, 3d, 1w)",
         reason="Reason for the tempban",
     )
+    @discord.app_commands.default_permissions(ban_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(ban_members=True)
     @checks.mod_or_permissions(ban_members=True)
     async def tempban(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         member: discord.Member,
         duration: str,
         *,
@@ -368,11 +373,13 @@ class Moderation(commands.Cog, name="moderation"):
         reinvite="Whether to create and DM a one-time server invite link",
         reason="Reason for unbanning",
     )
+    @discord.app_commands.default_permissions(ban_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(ban_members=True)
     @checks.mod_or_permissions(ban_members=True)
     async def unban(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         user_id: str,
         reinvite: bool = False,
         *,
@@ -411,11 +418,13 @@ class Moderation(commands.Cog, name="moderation"):
         user_id="The numeric Discord user ID to pre-ban",
         reason="Reason for pre-ban",
     )
+    @discord.app_commands.default_permissions(ban_members=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(ban_members=True)
     @checks.mod_or_permissions(ban_members=True)
     async def hackban(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         user_id: str,
         *,
         reason: str = "Pre-emptive hackban",
@@ -444,11 +453,13 @@ class Moderation(commands.Cog, name="moderation"):
         user_ids="Space-separated Discord user IDs to ban",
         reason="Reason for mass ban",
     )
+    @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
+    @commands.bot_has_permissions(ban_members=True, manage_guild=True)
     @checks.admin_or_permissions(administrator=True)
     async def massban(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         user_ids: str,
         *,
         reason: str = "Massban operation",
@@ -491,18 +502,19 @@ class Moderation(commands.Cog, name="moderation"):
             await prompt_msg.edit(embed=cancel_embed, view=None)
             return
 
-        banned, failed = await massban_users(ctx, user_ids=valid_ids, reason=reason)
-        banned_preview = ", ".join(str(uid) for uid in banned[:15])
-        if len(banned) > 15:
-            banned_preview += f" ...and {len(banned) - 15} more"
+        result = await massban_users(ctx, user_ids=valid_ids, reason=reason)
+        banned_preview = ", ".join(str(uid) for uid in result.banned[:15])
+        if len(result.banned) > 15:
+            banned_preview += f" ...and {len(result.banned) - 15} more"
 
         result_embed = success_embed(
             title="Mass Ban Complete",
             description=(
-                f"Successfully banned **{len(banned)}** users. Failed: **{len(failed)}**."
+                f"Successfully banned **{len(result.banned)}** users. "
+                f"Failed or skipped: **{len(result.failed)}**."
             ),
             fields=[
-                ("Banned IDs", f"`{banned_preview}`" if banned else "None", False),
+                ("Banned IDs", f"`{banned_preview}`" if result.banned else "None", False),
                 ("Reason", reason, False),
             ],
         )
@@ -513,8 +525,9 @@ class Moderation(commands.Cog, name="moderation"):
         aliases=["role"],
         description="Manage administrative and moderator roles for this server",
     )
+    @discord.app_commands.default_permissions(manage_guild=True)
     @commands.guild_only()
-    async def roles(self, ctx: Context):
+    async def roles(self, ctx: GuildContext):
         """Manage administrative and moderator roles for this server."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -534,7 +547,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def roles_add(self, ctx: Context, role_type: str, role: discord.Role):
+    async def roles_add(self, ctx: GuildContext, role_type: str, role: discord.Role):
         """Add a role to the guild's administrator or moderator list."""
         normalized_type = role_type.lower()
         if normalized_type not in ("admin", "administrator", "mod", "moderator"):
@@ -561,7 +574,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def roles_remove(self, ctx: Context, role_type: str, role: discord.Role):
+    async def roles_remove(self, ctx: GuildContext, role_type: str, role: discord.Role):
         """Remove a role from the guild's administrator or moderator list."""
         normalized_type = role_type.lower()
         if normalized_type not in ("admin", "administrator", "mod", "moderator"):
@@ -593,7 +606,7 @@ class Moderation(commands.Cog, name="moderation"):
     @roles.command(name="list", description="List configured administrator and moderator roles")
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def roles_list(self, ctx: Context):
+    async def roles_list(self, ctx: GuildContext):
         """List configured administrator and moderator roles for this server."""
         roles_dict = await self.bot.guild_repo.get_all_roles(ctx.guild.id)
 
@@ -629,6 +642,7 @@ class Moderation(commands.Cog, name="moderation"):
         aliases=["sm"],
         description="Inspect or adjust the slowmode delay for a text channel",
     )
+    @discord.app_commands.default_permissions(manage_channels=True)
     @commands.guild_only()
     @checks.mod_or_permissions(manage_channels=True)
     @discord.app_commands.describe(
@@ -637,7 +651,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     async def slowmode(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         duration: str | None = None,
         channel: discord.TextChannel | None = None,
     ):
@@ -746,6 +760,7 @@ class Moderation(commands.Cog, name="moderation"):
         aliases=["broadcast"],
         description="Broadcast a structured announcement to a server channel",
     )
+    @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.admin_or_permissions(manage_messages=True)
     @discord.app_commands.describe(
@@ -758,7 +773,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     async def announce(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         channel: discord.TextChannel,
         *,
         message: str,
@@ -887,7 +902,7 @@ class Moderation(commands.Cog, name="moderation"):
         description="Open the interactive self-assignable role picker",
     )
     @commands.guild_only()
-    async def selfroles(self, ctx: Context):
+    async def selfroles(self, ctx: GuildContext):
         """Open the interactive self-assignable role picker."""
         role_ids = await self.bot.guild_repo.get_roles(ctx.guild.id, "selfrole")
         if not role_ids:
@@ -930,8 +945,9 @@ class Moderation(commands.Cog, name="moderation"):
         name="selfrole",
         description="Manage self-assignable role options for this server",
     )
+    @discord.app_commands.default_permissions(manage_roles=True)
     @commands.guild_only()
-    async def selfrole_group(self, ctx: Context):
+    async def selfrole_group(self, ctx: GuildContext):
         """Manage self-assignable role options for this server."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -953,7 +969,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(manage_roles=True)
-    async def selfrole_add(self, ctx: Context, role: discord.Role):
+    async def selfrole_add(self, ctx: GuildContext, role: discord.Role):
         """Add a role to the server's self-assignable roles pool."""
         if role.is_default():
             embed = error_embed(
@@ -971,15 +987,7 @@ class Moderation(commands.Cog, name="moderation"):
             await ctx.send(embed=embed)
             return
 
-        dangerous_perms = (
-            "administrator",
-            "manage_guild",
-            "ban_members",
-            "kick_members",
-            "manage_roles",
-        )
-        has_dangerous = any(getattr(role.permissions, perm, False) for perm in dangerous_perms)
-        if has_dangerous:
+        if role.permissions.value & DANGEROUS_ROLE_PERMISSIONS.value:
             embed = error_embed(
                 title="Security Warning",
                 description=(
@@ -1022,7 +1030,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(manage_roles=True)
-    async def selfrole_remove(self, ctx: Context, role: discord.Role):
+    async def selfrole_remove(self, ctx: GuildContext, role: discord.Role):
         """Remove a role from the server's self-assignable roles pool."""
         removed = await self.bot.guild_repo.remove_role(ctx.guild.id, role.id, "selfrole")
         if not removed:
@@ -1048,7 +1056,7 @@ class Moderation(commands.Cog, name="moderation"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def selfrole_list(self, ctx: Context):
+    async def selfrole_list(self, ctx: GuildContext):
         """List all self-assignable roles configured on this server."""
         role_ids = await self.bot.guild_repo.get_roles(ctx.guild.id, "selfrole")
         if not role_ids:
@@ -1081,7 +1089,7 @@ class Moderation(commands.Cog, name="moderation"):
     @checks.admin_or_permissions(manage_roles=True)
     async def selfrole_post(
         self,
-        ctx: Context,
+        ctx: GuildContext,
         channel: discord.TextChannel | None = None,
         *,
         title: str = "🎭 Self-Assignable Roles",
@@ -1119,6 +1127,5 @@ class Moderation(commands.Cog, name="moderation"):
         await ctx.send(embed=confirm)
 
 
-async def setup(bot: DiscordBot):
-    """Add Moderation commands to cogs"""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Moderation(bot))

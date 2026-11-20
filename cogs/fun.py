@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import random
+from typing import TYPE_CHECKING
 
 import discord
 from discord.ext import commands
-from discord.ext.commands import Context
 
-from core import exceptions
+from core.context import BotContext
 from core.embeds import EmbedColor, error_embed, make_embed
+from core.modules import ModuleCog
 from views.games import RockPaperScissorsView
+
+if TYPE_CHECKING:
+    from bot import Tg9Bot
 
 EMBED_COLORS = {
     "default": EmbedColor.WARNING,
@@ -20,26 +24,17 @@ EMBED_COLORS = {
 }
 
 
-class Fun(commands.Cog, name="fun"):
+class Fun(ModuleCog, name="fun"):
     """Fun Commands"""
 
-    def __init__(self, bot: commands.Bot):
-        self.bot = bot
+    module_name = "fun"
 
-    async def cog_check(self, ctx: Context) -> bool:
-        """Verify the fun module is enabled for the invoking guild."""
-        if not ctx.guild:
-            return True
-        if ctx.bot.config.is_owner(ctx.author.id) or ctx.author.guild_permissions.administrator:
-            return True
-        is_enabled = await ctx.bot.guild_repo.is_module_enabled(ctx.guild.id, "fun")
-        if not is_enabled:
-            raise exceptions.ModuleDisabled("fun")
-        return True
+    def __init__(self, bot: Tg9Bot):
+        self.bot = bot
 
     def get_embed(
         self,
-        ctx: Context,
+        ctx: BotContext,
         title: str,
         desc: str = "",
         color: int = EmbedColor.WARNING,
@@ -57,7 +52,7 @@ class Fun(commands.Cog, name="fun"):
         aliases=["flip", "coin"],
         description="Flip a coin",
     )
-    async def coinflip(self, ctx: Context):
+    async def coinflip(self, ctx: BotContext):
         """Flip a coin"""
         result = random.choice(["Heads", "Tails"])
         result_embed = self.get_embed(
@@ -73,7 +68,7 @@ class Fun(commands.Cog, name="fun"):
         aliases=["rockpaperscissors"],
         description="Play interactive Rock, Paper, Scissors with buttons",
     )
-    async def rock_paper_scissors(self, ctx: Context):
+    async def rock_paper_scissors(self, ctx: BotContext):
         """Play interactive Rock, Paper, Scissors with buttons."""
         view = RockPaperScissorsView(invoker=ctx.author)
         embed = self.get_embed(
@@ -94,7 +89,7 @@ class Fun(commands.Cog, name="fun"):
         sides="Number of sides per die (default: 6, max: 1000)",
         count="Number of dice to roll (default: 1, max: 20)",
     )
-    async def roll(self, ctx: Context, sides: int = 6, count: int = 1):
+    async def roll(self, ctx: BotContext, sides: int = 6, count: int = 1):
         """Roll dice with configurable sides and count."""
         if count < 1 or count > 20:
             await ctx.send(
@@ -128,7 +123,7 @@ class Fun(commands.Cog, name="fun"):
         description="Ask the magic 8-ball a question",
     )
     @discord.app_commands.describe(question="The question to ask the magic 8-ball")
-    async def eight_ball(self, ctx: Context, *, question: str):
+    async def eight_ball(self, ctx: BotContext, *, question: str):
         """Ask the magic 8-ball a question."""
         answers = [
             "It is certain.",
@@ -162,6 +157,5 @@ class Fun(commands.Cog, name="fun"):
         await ctx.send(embed=embed)
 
 
-async def setup(bot: commands.Bot):
-    """Add Fun commands to cogs"""
+async def setup(bot: Tg9Bot):
     await bot.add_cog(Fun(bot))

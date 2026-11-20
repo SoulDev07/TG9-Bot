@@ -2,28 +2,9 @@
 
 from __future__ import annotations
 
-import enum
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class GuildModuleFlag(enum.IntFlag):
-    """Bitmask representation for high-speed module enablement checks."""
-
-    NONE = 0
-    MODERATION = 1 << 0
-    FUN = 1 << 1
-    GENERAL = 1 << 2
-    ALL = MODERATION | FUN | GENERAL
-
-    @classmethod
-    def from_name(cls, name: str) -> GuildModuleFlag:
-        """Resolve a module string name to its corresponding IntFlag."""
-        try:
-            return cls[name.upper()]
-        except KeyError:
-            return cls.NONE
 
 
 class GuildSettings(BaseModel):
@@ -35,28 +16,10 @@ class GuildSettings(BaseModel):
     prefix: str = "!"
     modlog_channel_id: int | None = None
     welcome_channel_id: int | None = None
+    welcome_message: str | None = None
+    left_at: datetime | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-
-
-class GuildModule(BaseModel):
-    """Module toggle state for a Discord guild."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    guild_id: int
-    module: str
-    enabled: bool = True
-
-
-class GuildRole(BaseModel):
-    """Configured administrative or moderation role for a Discord guild."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    guild_id: int
-    role_id: int
-    role_type: str
 
 
 class BlacklistEntry(BaseModel):
@@ -75,7 +38,7 @@ class ModCase(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    id: int | None = None
+    id: int
     guild_id: int
     case_number: int
     action: str
@@ -122,7 +85,7 @@ class WarningRecord(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    id: int | None = None
+    id: int
     guild_id: int
     user_id: int
     moderator_id: int
@@ -145,7 +108,7 @@ class ReminderRecord(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    id: int | None = None
+    id: int
     user_id: int
     guild_id: int | None = None
     channel_id: int | None = None

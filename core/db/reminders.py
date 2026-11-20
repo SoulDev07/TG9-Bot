@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from core.db.base import BaseRepository
 from core.db.models import ReminderRecord
@@ -65,10 +65,8 @@ class ReminderRepository(BaseRepository):
                 ),
             )
             await conn.commit()
-            reminder_id = cursor.lastrowid
-            assert reminder_id is not None
             return ReminderRecord(
-                id=reminder_id,
+                id=cast("int", cursor.lastrowid),
                 user_id=user_id,
                 guild_id=guild_id,
                 channel_id=channel_id,
@@ -154,16 +152,3 @@ class ReminderRepository(BaseRepository):
                 )
             await conn.commit()
             return cursor.rowcount > 0
-
-    async def delete_reminders_batch(self, reminder_ids: list[int]) -> int:
-        """Batch delete multiple reminders in a single query."""
-        if not reminder_ids:
-            return 0
-        placeholders = ",".join("?" for _ in reminder_ids)
-        async with self.db.write() as conn:
-            cursor = await conn.execute(
-                f"DELETE FROM reminders WHERE id IN ({placeholders})",
-                tuple(reminder_ids),
-            )
-            await conn.commit()
-            return cursor.rowcount
