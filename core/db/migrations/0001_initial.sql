@@ -1,5 +1,3 @@
--- Initial schema.
-
 CREATE TABLE IF NOT EXISTS guild_settings (
     guild_id INTEGER PRIMARY KEY,
     prefix TEXT NOT NULL DEFAULT '!',

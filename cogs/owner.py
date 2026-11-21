@@ -172,8 +172,8 @@ class Owner(commands.Cog, name="owner"):
         """Reload an extension module or all modules."""
         if extension.lower() == "all":
             loaded_extensions = list(self.bot.extensions.keys())
-            reloaded: list[str] = []
-            failed: list[str] = []
+            reloaded = []
+            failed = []
 
             for ext in loaded_extensions:
                 try:

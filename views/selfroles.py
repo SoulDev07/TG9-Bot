@@ -22,7 +22,7 @@ class SelfRoleSelect(discord.ui.Select):
         placeholder: str = "Select roles to assign or remove...",
     ) -> None:
         self.roles_map = {r.id: r for r in roles}
-        options: list[discord.SelectOption] = []
+        options = []
 
         for role in roles[:25]:
             has_role = role in member.roles
@@ -54,8 +54,8 @@ class SelfRoleSelect(discord.ui.Select):
         member = interaction.user
         selected_ids = {int(v) for v in self.values}
 
-        to_add: list[discord.Role] = []
-        to_remove: list[discord.Role] = []
+        to_add = []
+        to_remove = []
 
         for role_id, role in self.roles_map.items():
             if role_id in selected_ids and role not in member.roles:
@@ -84,7 +84,7 @@ class SelfRoleSelect(discord.ui.Select):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        fields: list[tuple[str, str, bool]] = []
+        fields = []
         if to_add:
             fields.append(("Added Roles", ", ".join(r.mention for r in to_add), False))
         if to_remove:
@@ -162,7 +162,7 @@ class PersistentSelfRoleView(discord.ui.View):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        available_roles: list[discord.Role] = []
+        available_roles = []
         for rid in sorted(role_ids):
             role = guild.get_role(rid)
             if role is not None and role < guild.me.top_role and not role.managed:

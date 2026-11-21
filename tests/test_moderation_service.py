@@ -105,7 +105,7 @@ class TestWarnEscalation:
             await warn_member(ctx, boss, reason="x")
 
     async def test_preset_reason_supplies_points(self, ctx, target) -> None:
-        result = await warn_member(ctx, target, reason="hate speech")  # preset = 5 points
+        result = await warn_member(ctx, target, reason="hate speech")
         await drain_background_tasks()
         assert result.warning.points == 5
         assert result.escalation is not None

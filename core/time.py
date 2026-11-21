@@ -46,7 +46,7 @@ def format_duration(seconds: int) -> str:
     hours, remainder = divmod(seconds, 3600)
     minutes, secs = divmod(remainder, 60)
 
-    parts: list[str] = []
+    parts = []
     if hours > 0:
         parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
     if minutes > 0:

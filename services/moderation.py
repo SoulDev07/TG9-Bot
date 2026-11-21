@@ -83,7 +83,7 @@ async def _dispatch_modlog(
         if channel is None:
             return
 
-        user_display: discord.User | discord.Member | None = None
+        user_display = None
         if isinstance(target, discord.Member | discord.User):
             user_display = target
         else:
@@ -559,7 +559,7 @@ async def massban_users(
     result = MassBanResult()
     protected = {ctx.guild.owner_id, ctx.guild.me.id, ctx.author.id}
 
-    candidates: list[int] = []
+    candidates = []
     for uid in user_ids:
         if uid in protected:
             result.failed.append(uid)

@@ -77,7 +77,7 @@ class Warnings(ModuleCog, name="warnings"):
         result = await warn_member(ctx, member, reason=reason, points=points)
         warning_record = result.warning
 
-        fields: list[tuple[str, str, bool]] = [
+        fields = [
             ("Reason", reason, False),
             ("Points", f"+{warning_record.points} (Total Active: {result.total_points})", True),
         ]

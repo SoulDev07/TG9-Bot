@@ -103,7 +103,7 @@ class TestHackbanAndUnban:
         user, case = await hackban_user(ctx, 777, "known raider")
         await drain_background_tasks()
 
-        assert user is None  # fetch_user fails in the fixture
+        assert user is None
         banned = ctx.guild.ban.await_args.args[0]
         assert banned.id == 777
         assert case.action == "hackban"

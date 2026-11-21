@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from core.db.base import BaseRepository
 from core.db.models import ReminderRecord
@@ -66,7 +66,7 @@ class ReminderRepository(BaseRepository):
             )
             await conn.commit()
             return ReminderRecord(
-                id=cast("int", cursor.lastrowid),
+                id=cursor.lastrowid,
                 user_id=user_id,
                 guild_id=guild_id,
                 channel_id=channel_id,

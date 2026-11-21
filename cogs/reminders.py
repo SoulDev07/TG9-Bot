@@ -105,13 +105,11 @@ class Reminders(ModuleCog, name="reminders"):
 
         if reminder.repeat_interval_seconds and reminder.repeat_interval_seconds >= 60:
             next_time = now + timedelta(seconds=reminder.repeat_interval_seconds)
-            assert reminder.id is not None
             await self.bot.reminder_repo.update_remind_at(reminder.id, next_time)
             logger.info(
                 "reminder_rescheduled", reminder_id=reminder.id, next_time=next_time.isoformat()
             )
         else:
-            assert reminder.id is not None
             await self.bot.reminder_repo.delete_reminder(reminder.id)
             logger.info("reminder_delivered_and_cleared", reminder_id=reminder.id)
 
@@ -275,7 +273,7 @@ class Reminders(ModuleCog, name="reminders"):
             await ctx.send(embed=embed, ephemeral=True)
             return
 
-        fields: list[tuple[str, str, bool]] = []
+        fields = []
         for r in user_reminders[:15]:
             ts = int(r.remind_at.timestamp())
             dest = f"<#{r.channel_id}>" if r.channel_id else "Direct Message"

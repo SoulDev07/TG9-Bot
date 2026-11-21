@@ -61,8 +61,8 @@ class Tg9Bot(commands.Bot):
             max_messages=500,
             allowed_mentions=SAFE_MENTIONS,
         )
-        self.config: BotConfig = bot_config
-        self.start_time: datetime = datetime.now(UTC)
+        self.config = bot_config
+        self.start_time = datetime.now(UTC)
 
         self.db = DatabaseManager(db_path=bot_config.database_path)
         self.guild_repo = GuildRepository(self.db)
@@ -187,7 +187,7 @@ class Tg9Bot(commands.Bot):
     async def on_app_command_completion(
         self,
         interaction: discord.Interaction,
-        command: app_commands.Command[Any, ..., Any] | app_commands.ContextMenu,
+        command: app_commands.Command | app_commands.ContextMenu,
     ) -> None:
         """Audit log successful slash command executions."""
         logger.info(

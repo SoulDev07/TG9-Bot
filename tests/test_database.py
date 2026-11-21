@@ -88,31 +88,26 @@ async def test_database_schema_check_constraints(db_manager: DatabaseManager) ->
         await conn.execute("INSERT INTO guild_settings (guild_id) VALUES (12345);")
         await conn.commit()
 
-        # Check constraint on guild_modules.enabled
         with pytest.raises(aiosqlite.IntegrityError):
             await conn.execute(
                 "INSERT INTO guild_modules (guild_id, module, enabled) VALUES (12345, 'fun', 5);"
             )
 
-        # Check constraint on guild_roles.role_type
         with pytest.raises(aiosqlite.IntegrityError):
             await conn.execute(
                 "INSERT INTO guild_roles (guild_id, role_id, role_type) VALUES (12345, 99, 'invalid_role');"
             )
 
-        # Check constraint on warning_actions.action
         with pytest.raises(aiosqlite.IntegrityError):
             await conn.execute(
                 "INSERT INTO warning_actions (guild_id, points, action) VALUES (12345, 3, 'explode');"
             )
 
-        # Check constraint on reminders.repeat_interval_seconds
         with pytest.raises(aiosqlite.IntegrityError):
             await conn.execute(
                 "INSERT INTO reminders (user_id, message, remind_at, repeat_interval_seconds) VALUES (1, 'hi', '2026-01-01', 10);"
             )
 
-        # Check default timestamps
         cursor = await conn.execute(
             "SELECT created_at, updated_at FROM guild_settings WHERE guild_id = 12345;"
         )

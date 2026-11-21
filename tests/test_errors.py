@@ -98,7 +98,7 @@ class TestReplies:
         embed = ctx.send.await_args.kwargs["embed"]
         assert embed.title == "Something went wrong"
         assert re.fullmatch(r"Reference: [0-9a-f]{8}", embed.footer.text)
-        assert "boom" not in (embed.description or "")  # internals never reach users
+        assert "boom" not in (embed.description or "")
 
     async def test_expected_command_error_replies_without_reporting(self) -> None:
         ctx = self._ctx()

@@ -397,7 +397,7 @@ class Moderation(ModuleCog, name="moderation"):
         )
 
         display_name = f"**{user.name}** (`{user.id}`)" if user else f"User ID `{target_id}`"
-        fields: list[tuple[str, str, bool]] = [("Reason", reason, False)]
+        fields = [("Reason", reason, False)]
         if reinvite:
             status_text = "Delivered via DM" if reinvited else "Failed (DMs disabled)"
             fields.append(("One-Time Reinvite", status_text, True))
@@ -466,7 +466,7 @@ class Moderation(ModuleCog, name="moderation"):
     ):
         """Ban multiple user IDs in bulk with ConfirmView safety."""
         raw_ids = user_ids.replace(",", " ").split()
-        valid_ids: list[int] = []
+        valid_ids = []
         for raw in raw_ids:
             if raw.isdigit():
                 valid_ids.append(int(raw))
@@ -610,12 +610,12 @@ class Moderation(ModuleCog, name="moderation"):
         """List configured administrator and moderator roles for this server."""
         roles_dict = await self.bot.guild_repo.get_all_roles(ctx.guild.id)
 
-        admin_roles: list[str] = []
+        admin_roles = []
         for role_id in roles_dict.get("admin", set()):
             role = ctx.guild.get_role(role_id)
             admin_roles.append(role.mention if role else f"`{role_id}` (deleted)")
 
-        mod_roles: list[str] = []
+        mod_roles = []
         for role_id in roles_dict.get("mod", set()):
             role = ctx.guild.get_role(role_id)
             mod_roles.append(role.mention if role else f"`{role_id}` (deleted)")
@@ -832,7 +832,7 @@ class Moderation(ModuleCog, name="moderation"):
             await ctx.send(embed=embed)
             return
 
-        mentions_list: list[str] = []
+        mentions_list = []
         if normalized_ping == "everyone":
             mentions_list.append("@everyone")
         elif normalized_ping == "here":
@@ -916,7 +916,7 @@ class Moderation(ModuleCog, name="moderation"):
             await ctx.send(embed=embed, ephemeral=True)
             return
 
-        assignable_roles: list[discord.Role] = []
+        assignable_roles = []
         for rid in sorted(role_ids):
             role = ctx.guild.get_role(rid)
             if role and role < ctx.guild.me.top_role and not role.managed:
@@ -1067,7 +1067,7 @@ class Moderation(ModuleCog, name="moderation"):
             await ctx.send(embed=embed)
             return
 
-        roles_list: list[str] = []
+        roles_list = []
         for rid in sorted(role_ids):
             role = ctx.guild.get_role(rid)
             if role:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from aiocache import SimpleMemoryCache
 
@@ -293,7 +293,7 @@ class WarningRepository(BaseRepository):
                 ),
             )
             await conn.commit()
-            warning_id = cast("int", cursor.lastrowid)
+            warning_id = cursor.lastrowid
 
         return WarningRecord(
             id=warning_id,
@@ -356,7 +356,7 @@ class WarningRepository(BaseRepository):
             cursor = await conn.execute(query, tuple(params))
             rows = await cursor.fetchall()
 
-        records: list[WarningRecord] = []
+        records = []
         for row in rows:
             created_at = datetime.fromisoformat(row["created_at"])
             expires_at = datetime.fromisoformat(row["expires_at"]) if row["expires_at"] else None

@@ -31,7 +31,6 @@ class ModuleToggleButton(discord.ui.Button["SettingsDashboardView"]):
         self.module_name = spec.name
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        assert self.view is not None
         await self.view.toggle_module(interaction, self.module_name)
 
 
@@ -48,7 +47,6 @@ class RefreshButton(discord.ui.Button["SettingsDashboardView"]):
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        assert self.view is not None
         await self.view.refresh(interaction)
 
 

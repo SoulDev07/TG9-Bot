@@ -35,7 +35,7 @@ class Migration:
 
 def load_migrations(directory: Path = MIGRATIONS_DIR) -> list[Migration]:
     """Read and validate every migration file in ``directory`` (blocking disk I/O)."""
-    migrations: list[Migration] = []
+    migrations = []
     for path in sorted(directory.glob("*.sql")):
         match = _FILENAME.match(path.name)
         if match is None:
@@ -111,7 +111,7 @@ async def run_migrations(
         backup_path = await backup_database(conn, db_path, current)
         logger.info("database_backup_created", path=str(backup_path), schema_version=current)
 
-    applied: list[int] = []
+    applied = []
     for migration in pending:
         script = f"BEGIN IMMEDIATE;\n{migration.sql}\nPRAGMA user_version = {migration.version};\nCOMMIT;"
         try:

@@ -56,7 +56,7 @@ class TestPrivilegeLevel:
         assert await PrivilegeLevel.from_ctx(ctx) is PrivilegeLevel.MOD
 
     async def test_roles_of_another_guild_config_grant_nothing(self, bot, guild) -> None:
-        await bot.guild_repo.add_role(guild.id + 1, MOD_ROLE_ID, "mod")  # different guild
+        await bot.guild_repo.add_role(guild.id + 1, MOD_ROLE_ID, "mod")
         ctx = _context(bot, guild, _author(guild, role_ids=[MOD_ROLE_ID]))
         assert await PrivilegeLevel.from_ctx(ctx) is PrivilegeLevel.NONE
 
@@ -113,9 +113,9 @@ class TestHierarchy:
             validate_hierarchy(ctx, target)
 
     def test_target_above_the_bot_is_refused(self, bot, guild) -> None:
-        guild.owner_id = 999  # make the author a normal member of high rank
+        guild.owner_id = 999
         ctx = self._ctx(bot, guild, 200)
-        target = guild.add_member(make_member(41, position=100))  # equals the bot's role
+        target = guild.add_member(make_member(41, position=100))
         with pytest.raises(HierarchyError, match="My highest role"):
             validate_hierarchy(ctx, target)
 
@@ -134,4 +134,4 @@ class TestHierarchy:
         owner = guild.add_member(make_member(GUILD_OWNER_ID, position=1))
         ctx = SimpleNamespace(bot=bot, guild=guild, author=owner)
         target = guild.add_member(make_member(41, position=90))
-        validate_hierarchy(ctx, target)  # owner's own low role is irrelevant
+        validate_hierarchy(ctx, target)

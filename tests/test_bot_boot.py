@@ -17,7 +17,7 @@ COGS_DIR = Path(__file__).resolve().parent.parent / "cogs"
 
 @pytest.fixture
 async def booted_bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.chdir(COGS_DIR.parent)  # load_cogs resolves ./cogs relative to the working dir
+    monkeypatch.chdir(COGS_DIR.parent)
     # The async context manager initializes the client internals; it never connects to Discord.
     async with Tg9Bot(BotConfig(database_path=str(tmp_path / "boot.db"), owners={1})) as bot:
         await bot.db.initialize()

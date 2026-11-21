@@ -155,7 +155,6 @@ class HelpCategorySelect(discord.ui.Select["HelpMenuView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         """Handle category selection and update embed."""
-        assert self.view is not None
         selected = self.values[0]
 
         for option in self.options:

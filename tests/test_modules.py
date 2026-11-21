@@ -120,7 +120,6 @@ class TestModuleRepository:
         assert (await bot.guild_repo.get_module_states(guild.id))["welcome"] is False
 
 
-# Commands intentionally usable by every member.
 PUBLIC_COMMANDS = {"selfroles"}
 STAFF_COGS = {"Moderation", "Warnings", "Cases", "Cleanup", "Builder", "Setup", "Data", "Welcome"}
 
@@ -166,6 +165,5 @@ class TestCommandVisibility:
         from cogs.moderation import Moderation
 
         by_name = {c.name: c for c in Moderation(make_member(1)).get_commands()}
-        # bot_has_permissions adds a check beyond guild_only + the privilege check.
         for name in ("ban", "kick", "timeout", "softban", "tempban", "massban"):
             assert len(by_name[name].checks) >= 3, name

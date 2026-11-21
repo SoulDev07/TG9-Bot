@@ -117,9 +117,7 @@ class GuildRepository(BaseRepository):
                 )
             await conn.commit()
 
-        settings = await self.get(guild_id)
-        assert settings is not None
-        return settings
+        return await self.get(guild_id)
 
     async def _update_settings_column(self, guild_id: int, column: str, value: object) -> None:
         """Set one ``guild_settings`` column (internal; ``column`` is never user input)."""
