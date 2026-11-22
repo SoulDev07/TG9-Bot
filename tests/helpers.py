@@ -24,6 +24,9 @@ class FakeRole:
         self.position = position
         self.id = role_id if role_id is not None else position
         self.mention = f"<@&{self.id}>"
+        self.name = f"role{self.id}"
+        self.managed = False
+        self.permissions = SimpleNamespace(value=0)
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, FakeRole) and self.position == other.position
@@ -33,6 +36,9 @@ class FakeRole:
 
     def __hash__(self) -> int:
         return hash(self.position)
+
+    def is_default(self) -> bool:
+        return self.position == 0
 
 
 def make_member(
@@ -66,10 +72,18 @@ class FakeGuild:
         self.id = GUILD_ID
         self.name = "Test Guild"
         self.owner_id = GUILD_OWNER_ID
+        self.owner = bot_member
         self.me = bot_member
         self.member_count = 10
         self.members: list[MagicMock] = []
         self.channels: dict[int, Any] = {}
+        self.categories: list[Any] = []
+        self.roles: list[Any] = []
+        self.icon = None
+        self.banner = None
+        self.verification_level = "low"
+        self.premium_tier = 0
+        self.premium_subscription_count = 0
         self._members: dict[int, MagicMock] = {}
         self.ban = AsyncMock()
         self.unban = AsyncMock()
@@ -97,8 +111,13 @@ def make_context(bot: Any, guild: FakeGuild, author: MagicMock) -> SimpleNamespa
         bot=bot,
         guild=guild,
         author=author,
-        channel=SimpleNamespace(id=555),
+        channel=SimpleNamespace(
+            id=555, mention="<#555>", purge=AsyncMock(return_value=[]), send=AsyncMock()
+        ),
         send=AsyncMock(),
+        interaction=None,
+        invoked_subcommand=None,
+        message=AsyncMock(),
     )
 
 

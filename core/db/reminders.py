@@ -65,6 +65,7 @@ class ReminderRepository(BaseRepository):
                 ),
             )
             await conn.commit()
+            assert cursor.lastrowid is not None
             return ReminderRecord(
                 id=cursor.lastrowid,
                 user_id=user_id,

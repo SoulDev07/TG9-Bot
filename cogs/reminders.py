@@ -256,7 +256,7 @@ class Reminders(ModuleCog, name="reminders"):
     async def reminders(self, ctx: BotContext):
         """Inspect and manage your active reminders."""
         if ctx.invoked_subcommand is None:
-            await self.reminders_list(ctx)
+            await self.reminders_list.callback(self, ctx)
 
     @reminders.command(name="list", description="List all your currently pending reminders")
     async def reminders_list(self, ctx: BotContext):

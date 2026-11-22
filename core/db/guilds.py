@@ -117,10 +117,13 @@ class GuildRepository(BaseRepository):
                 )
             await conn.commit()
 
-        return await self.get(guild_id)
+        created = await self.get(guild_id)
+        assert created is not None
+        return created
 
     async def _update_settings_column(self, guild_id: int, column: str, value: object) -> None:
         """Set one ``guild_settings`` column (internal; ``column`` is never user input)."""
+        await self.get_or_create(guild_id)
         now_iso = datetime.now(UTC).isoformat()
         async with self.db.write() as conn:
             await conn.execute(

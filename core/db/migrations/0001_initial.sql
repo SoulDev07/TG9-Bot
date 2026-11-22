@@ -61,7 +61,9 @@ CREATE INDEX IF NOT EXISTS idx_temp_bans_unban_at ON temp_bans(unban_at ASC);
 
 CREATE TABLE IF NOT EXISTS warning_settings (
     guild_id INTEGER PRIMARY KEY,
-    decay_days INTEGER NOT NULL DEFAULT 30 CHECK (decay_days >= 0)
+    decay_days INTEGER NOT NULL DEFAULT 30 CHECK (decay_days >= 0),
+    actions_customized INTEGER NOT NULL DEFAULT 0 CHECK (actions_customized IN (0, 1)),
+    reasons_customized INTEGER NOT NULL DEFAULT 0 CHECK (reasons_customized IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS warning_reasons (

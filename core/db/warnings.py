@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+import aiosqlite
 from aiocache import SimpleMemoryCache
 
 from core.db.base import BaseRepository
@@ -34,6 +35,43 @@ class WarningRepository(BaseRepository):
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
         self._cache = SimpleMemoryCache()
+
+    @staticmethod
+    async def _is_customized(conn: aiosqlite.Connection, guild_id: int, flag: str) -> bool:
+        """Whether the guild has taken ownership of its escalation actions or reasons."""
+        cursor = await conn.execute(
+            f"SELECT {flag} FROM warning_settings WHERE guild_id = ?", (guild_id,)
+        )
+        row = await cursor.fetchone()
+        return bool(row[0]) if row else False
+
+    @staticmethod
+    async def _materialize_defaults(conn: aiosqlite.Connection, guild_id: int, flag: str) -> None:
+        """Copy the built-in defaults into the guild's own rows before its first edit.
+
+        After this the guild fully owns the list, so defaults can be edited or deleted like any
+        other entry and an empty list stays empty.
+        """
+        if await WarningRepository._is_customized(conn, guild_id, flag):
+            return
+        await conn.execute(
+            "INSERT OR IGNORE INTO warning_settings (guild_id) VALUES (?)", (guild_id,)
+        )
+        if flag == "actions_customized":
+            await conn.executemany(
+                "INSERT OR IGNORE INTO warning_actions (guild_id, points, action, duration_seconds)"
+                " VALUES (?, ?, ?, ?)",
+                [(guild_id, *default) for default in DEFAULT_ACTIONS],
+            )
+        else:
+            await conn.executemany(
+                "INSERT OR IGNORE INTO warning_reasons (guild_id, name, points, description)"
+                " VALUES (?, ?, ?, ?)",
+                [(guild_id, *default) for default in DEFAULT_REASONS],
+            )
+        await conn.execute(
+            f"UPDATE warning_settings SET {flag} = 1 WHERE guild_id = ?", (guild_id,)
+        )
 
     async def invalidate_guild(self, guild_id: int) -> None:
         """Drop every cached entry for a guild (used after its data is deleted)."""
@@ -102,8 +140,9 @@ class WarningRepository(BaseRepository):
                 (guild_id,),
             )
             rows = await cursor.fetchall()
+            customized = await self._is_customized(conn, guild_id, "actions_customized")
 
-        if rows:
+        if customized:
             actions = [
                 WarningAction(
                     guild_id=guild_id,
@@ -136,6 +175,7 @@ class WarningRepository(BaseRepository):
     ) -> None:
         """Register or update an escalation rule threshold."""
         async with self.db.write() as conn:
+            await self._materialize_defaults(conn, guild_id, "actions_customized")
             await conn.execute(
                 """
                 INSERT INTO warning_actions (guild_id, points, action, duration_seconds)
@@ -153,6 +193,7 @@ class WarningRepository(BaseRepository):
     async def delete_action(self, guild_id: int, points: int) -> bool:
         """Remove an escalation rule threshold."""
         async with self.db.write() as conn:
+            await self._materialize_defaults(conn, guild_id, "actions_customized")
             cursor = await conn.execute(
                 """
                 DELETE FROM warning_actions
@@ -184,8 +225,9 @@ class WarningRepository(BaseRepository):
                 (guild_id,),
             )
             rows = await cursor.fetchall()
+            customized = await self._is_customized(conn, guild_id, "reasons_customized")
 
-        if rows:
+        if customized:
             reasons = [
                 WarningReason(
                     guild_id=guild_id,
@@ -227,6 +269,7 @@ class WarningRepository(BaseRepository):
     ) -> None:
         """Register or update a preset warning reason with assigned point value."""
         async with self.db.write() as conn:
+            await self._materialize_defaults(conn, guild_id, "reasons_customized")
             await conn.execute(
                 """
                 INSERT INTO warning_reasons (guild_id, name, points, description)
@@ -244,6 +287,7 @@ class WarningRepository(BaseRepository):
     async def delete_reason(self, guild_id: int, name: str) -> bool:
         """Delete a configured warning reason preset."""
         async with self.db.write() as conn:
+            await self._materialize_defaults(conn, guild_id, "reasons_customized")
             cursor = await conn.execute(
                 """
                 DELETE FROM warning_reasons
@@ -295,6 +339,7 @@ class WarningRepository(BaseRepository):
             await conn.commit()
             warning_id = cursor.lastrowid
 
+        assert warning_id is not None
         return WarningRecord(
             id=warning_id,
             guild_id=guild_id,

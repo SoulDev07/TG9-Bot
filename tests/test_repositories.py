@@ -178,6 +178,8 @@ async def test_warning_repository_flow(db: DatabaseManager) -> None:
     updated_actions = await repo.get_actions(guild_id)
     assert any(a.points == 2 for a in updated_actions)
 
+    assert [a.points for a in updated_actions] == [2, 3, 5, 10]
+
     await repo.delete_action(guild_id, points=2)
     updated_actions = await repo.get_actions(guild_id)
     assert not any(a.points == 2 for a in updated_actions)
@@ -269,3 +271,30 @@ async def test_reminder_repository_flow(db: DatabaseManager) -> None:
     assert deleted is True
     assert await repo.get_reminder(r1.id) is None
     assert len(await repo.get_user_reminders(user_id)) == 1
+
+
+async def test_default_warning_rules_can_be_removed_entirely(db) -> None:
+    repo = WarningRepository(db)
+    guild_id = 8888
+
+    for points in (3, 5, 10):
+        assert await repo.delete_action(guild_id, points) is True
+    assert await repo.get_actions(guild_id) == []
+    assert await repo.delete_action(guild_id, 3) is False
+
+    assert await repo.delete_reason(guild_id, "spam") is True
+    assert await repo.get_reason(guild_id, "spam") is None
+    assert {r.name for r in await repo.get_reasons(guild_id)} == {"toxicity", "hate speech"}
+
+
+async def test_other_guilds_keep_defaults_after_customization(db) -> None:
+    repo = WarningRepository(db)
+    await repo.delete_action(1, 3)
+    assert [a.points for a in await repo.get_actions(2)] == [3, 5, 10]
+
+
+async def test_setting_a_guild_value_provisions_missing_settings(db) -> None:
+    repo = GuildRepository(db)
+    await repo.set_welcome_channel(4242, 99)
+    settings = await repo.get(4242)
+    assert settings is not None and settings.welcome_channel_id == 99

@@ -62,6 +62,7 @@ class CaseRepository(BaseRepository):
             row = await cursor.fetchone()
             await conn.commit()
 
+        assert row is not None
         return ModCase(
             id=row["id"],
             guild_id=row["guild_id"],

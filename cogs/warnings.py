@@ -260,7 +260,7 @@ class Warnings(ModuleCog, name="warnings"):
     async def warnset_action(self, ctx: GuildContext):
         """Manage automated escalation action thresholds."""
         if ctx.invoked_subcommand is None:
-            await self.warnset_action_list(ctx)
+            await self.warnset_action_list.callback(self, ctx)
 
     @warnset_action.command(
         name="list",
@@ -379,7 +379,7 @@ class Warnings(ModuleCog, name="warnings"):
     async def warnset_reason(self, ctx: GuildContext):
         """Manage preset warning reasons and point weights."""
         if ctx.invoked_subcommand is None:
-            await self.warnset_reason_list(ctx)
+            await self.warnset_reason_list.callback(self, ctx)
 
     @warnset_reason.command(
         name="list",
