@@ -84,6 +84,6 @@ source = ["core", "services", "views", "cogs"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 50
+fail_under = 75
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
 

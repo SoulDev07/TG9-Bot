@@ -51,15 +51,21 @@ def target(guild: discord.Guild) -> discord.Member:
     return guild.members[1]
 
 
-def last_embed() -> discord.Embed:
+def last_message() -> discord.Message:
     last = None
     while True:
         try:
             last = dpytest.get_message()
         except asyncio.QueueEmpty:
             break
-    assert last is not None and last.embeds, "no embed was sent"
-    return last.embeds[0]
+    assert last is not None, "nothing was sent"
+    return last
+
+
+def last_embed() -> discord.Embed:
+    message = last_message()
+    assert message.embeds, "no embed was sent"
+    return message.embeds[0]
 
 
 async def say(content: str, member: discord.Member | None = None) -> None:
