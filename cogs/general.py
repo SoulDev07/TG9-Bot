@@ -1,4 +1,4 @@
-"""Stores general commands of Bot"""
+"""General commands and utility cog."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from discord.ext import commands
 from core.context import BotContext, GuildContext
 from core.embeds import error_embed, make_embed, success_embed
 from core.modules import ModuleCog
+from core.polls import DEFAULT_ANSWERS, build_poll
 from core.version import VERSION
-from views.poll import PollView
 
 if TYPE_CHECKING:
     from bot import Tg9Bot
@@ -172,16 +172,25 @@ class General(ModuleCog, name="general"):
 
     @commands.hybrid_command(
         name="poll",
-        description="Generate an interactive button-based voting poll",
+        description="Create a Discord poll",
     )
-    @discord.app_commands.describe(question="The question or topic for members to vote on")
+    @discord.app_commands.describe(
+        question="The question members vote on",
+        answers="Answers separated by | (2-10, defaults to Yes|No)",
+        hours="How long the poll stays open, in hours (default 24)",
+        multiple="Allow members to pick more than one answer",
+    )
     @commands.guild_only()
-    async def poll(self, ctx: GuildContext, *, question: str):
-        """Create an interactive button-based poll with live vote tallies."""
-        view = PollView(question=question, creator=ctx.author)
-        embed = view.build_embed()
-        message = await ctx.send(embed=embed, view=view)
-        view.message = message
+    async def poll(
+        self,
+        ctx: GuildContext,
+        question: str,
+        answers: str = DEFAULT_ANSWERS,
+        hours: int = 24,
+        multiple: bool = False,
+    ):
+        """Create a Discord poll (prefix: ``!poll "Question" "A|B|C" 24 false``)."""
+        await ctx.send(poll=build_poll(question, answers, hours, multiple))
 
     @commands.hybrid_command(
         name="userinfo",

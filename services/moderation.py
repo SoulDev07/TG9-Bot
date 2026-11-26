@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING, Any
 import discord
 import humanize
 
+from core.cards import NO_MENTIONS, modlog_case_card
 from core.checks import get_audit_reason
-from core.embeds import EmbedColor, make_embed, modlog_case_embed
+from core.embeds import EmbedColor, make_embed
 from core.exceptions import HierarchyError
 from core.hierarchy import validate_hierarchy
 from core.logger import get_logger
@@ -77,7 +78,7 @@ async def _dispatch_modlog(
     target: Target,
     moderator: Actor,
 ) -> None:
-    """Background task to deliver and persist the modlog audit case embed."""
+    """Background task to deliver and persist the modlog audit case card."""
     try:
         channel = await get_modlog_channel(bot, guild)
         if channel is None:
@@ -90,8 +91,8 @@ async def _dispatch_modlog(
             with contextlib.suppress(discord.HTTPException):
                 user_display = await bot.fetch_user(target.id)
 
-        embed = modlog_case_embed(case, user=user_display, moderator=moderator)
-        message = await channel.send(embed=embed)
+        card = modlog_case_card(case, user=user_display, moderator=moderator)
+        message = await channel.send(view=card, allowed_mentions=NO_MENTIONS)
         await bot.case_repo.update_message_id(guild.id, case.case_number, message.id)
     except Exception as exc:
         logger.warning(
@@ -164,7 +165,10 @@ async def edit_case_reason(
                 mod = ctx.guild.get_member(case.moderator_id) or await ctx.bot.fetch_user(
                     case.moderator_id
                 )
-                await msg.edit(embed=modlog_case_embed(updated_case, user=target, moderator=mod))
+                await msg.edit(
+                    view=modlog_case_card(updated_case, user=target, moderator=mod),
+                    allowed_mentions=NO_MENTIONS,
+                )
 
     return True, f"Case #{case_number} reason has been successfully updated.", updated_case
 

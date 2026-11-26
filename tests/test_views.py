@@ -20,7 +20,6 @@ from views.confirm import ConfirmView
 from views.games import RockPaperScissorsView
 from views.help import HelpCategorySelect, HelpMenuView
 from views.pagination import BasePaginationView
-from views.poll import PollView, _render_bar
 from views.selfroles import PersistentSelfRoleView, SelfRoleSelect
 from views.settings import ModuleToggleButton, RefreshButton, SettingsDashboardView
 from views.setup import SetupWizardView
@@ -154,7 +153,7 @@ class TestPaginationViews:
         ]
         target = make_member(123)
         view = CaseHistoryPaginationView(cases=cases, target_user=target, invoker_id=MODERATOR_ID)
-        assert view.cases == cases
+        assert view.items == cases
         embed = view.build_embed()
         assert "Moderation History" in embed.title
         assert "Case #1 | BAN" in embed.description
@@ -181,7 +180,7 @@ class TestPaginationViews:
         view = WarningHistoryPaginationView(
             warnings=warnings, target_user=target, active_points=2, invoker_id=MODERATOR_ID
         )
-        assert view.warnings == warnings
+        assert view.items == warnings
         embed = view.build_embed()
         assert "Warning Infractions" in embed.title
         assert "Warning ID #1" in embed.description
@@ -221,32 +220,6 @@ class TestGameViews:
         mock_msg.edit.assert_awaited_once()
 
 
-class TestPollView:
-    def test_render_bar(self) -> None:
-        assert _render_bar(0.0) == "░░░░░░░░░░"
-        assert _render_bar(1.0) == "██████████"
-
-    async def test_poll_voting(self, guild: FakeGuild) -> None:
-        creator = make_member(MODERATOR_ID)
-        view = PollView(question="Is test helpful?", creator=creator)
-
-        voter = make_member(101)
-        inter = make_interaction(voter, guild)
-
-        await view.yes_button.callback(inter)
-        assert view.votes[101] == "yes"
-
-        await view.no_button.callback(inter)
-        assert view.votes[101] == "no"
-
-        await view.abstain_button.callback(inter)
-        assert view.votes[101] == "abstain"
-
-        # End poll
-        await view.end_button.callback(make_interaction(creator, guild))
-        assert view.yes_button.disabled is True
-
-
 class TestSettingsDashboardView:
     async def test_settings_dashboard_flow(self, bot: MagicMock, guild: FakeGuild) -> None:
         admin = make_member(MODERATOR_ID)
@@ -255,26 +228,21 @@ class TestSettingsDashboardView:
         await view.initialize()
         assert len(view.children) > 0
 
-        # Build embed
         embed = await view.build_embed()
         assert "Server Settings Dashboard" in embed.title
 
-        # Toggle module
         inter = make_interaction(admin, guild)
         await view.toggle_module(inter, "fun")
         inter.response.edit_message.assert_awaited_once()
 
-        # Refresh
         inter_refresh = make_interaction(admin, guild)
         await view.refresh(inter_refresh)
         inter_refresh.response.edit_message.assert_awaited_once()
 
-        # Unauthorized check
         intruder = make_member(999)
         inter_unauth = make_interaction(intruder, guild)
         assert await view.interaction_check(inter_unauth) is False
 
-        # Button callbacks
         toggle_btn = next(c for c in view.children if isinstance(c, ModuleToggleButton))
         await toggle_btn.callback(inter)
 
@@ -299,14 +267,12 @@ class TestSetupWizardView:
         embed = view.build_embed()
         assert "Server Setup Wizard" in embed.title
 
-        # Interaction check
         inter_admin = make_interaction(admin, guild)
         assert await view.interaction_check(inter_admin) is True
 
         inter_intruder = make_interaction(make_member(999), guild)
         assert await view.interaction_check(inter_intruder) is False
 
-        # Channel selections
         channel_selects = [c for c in view.children if isinstance(c, discord.ui.ChannelSelect)]
         if channel_selects:
             channel_selects[0]._values = [MagicMock(id=111)]
@@ -318,18 +284,15 @@ class TestSetupWizardView:
                 await channel_selects[1].callback(inter_admin)
                 assert view.selected_welcome_id == 222
 
-        # Role selections
         role_selects = [c for c in view.children if isinstance(c, discord.ui.RoleSelect)]
         if role_selects:
             role_selects[0]._values = [MagicMock(id=333)]
             await role_selects[0].callback(inter_admin)
             assert view.selected_admin_role_id == 333
 
-        # Save button
         await view.save_button.callback(inter_admin)
         inter_admin.response.edit_message.assert_awaited()
 
-        # Cancel button
         view2 = SetupWizardView(
             bot=bot,
             guild=guild,
@@ -341,7 +304,6 @@ class TestSetupWizardView:
         await view2.cancel_button.callback(inter_admin)
         inter_admin.response.edit_message.assert_awaited()
 
-        # Timeout
         await view2.on_timeout()
 
 
@@ -365,7 +327,6 @@ class TestSelfRolesViews:
         await select.callback(inter)
         member.add_roles.assert_awaited_once()
 
-        # PersistentSelfRoleView
         view = PersistentSelfRoleView()
         inter.guild.get_role = MagicMock(return_value=role1)
         inter.guild.me.top_role = MagicMock(position=100)
@@ -381,18 +342,15 @@ class TestHelpMenuView:
         home_embed = view.build_home_embed()
         assert "Tg9 Command Directory" in home_embed.title
 
-        # Select callback
         inter = make_interaction(make_member(MODERATOR_ID))
         select = next(c for c in view.children if isinstance(c, HelpCategorySelect))
         select._values = ["general"]
         await select.callback(inter)
         inter.response.edit_message.assert_awaited_once()
 
-        # Select home
         select._values = ["home"]
         await select.callback(inter)
 
-        # Timeout
         await view.on_timeout()
 
 
@@ -405,7 +363,6 @@ class TestEmbedBuilderView:
         admin = make_member(MODERATOR_ID)
         inter = make_interaction(admin, guild)
 
-        # Modal triggers
         await view.edit_content.callback(inter)
         inter.response.send_modal.assert_awaited()
 
@@ -413,7 +370,6 @@ class TestEmbedBuilderView:
         await view.edit_media.callback(inter)
         await view.clear_fields.callback(inter)
 
-        # Publish
         guild.channels[555] = AsyncMock(spec=discord.TextChannel)
         guild.channels[555].mention = "<#555>"
         inter.channel = guild.channels[555]

@@ -128,3 +128,10 @@ async def drain_background_tasks() -> None:
     pending = list(moderation._background_tasks)
     if pending:
         await asyncio.gather(*pending)
+
+
+def view_text(view: discord.ui.LayoutView) -> str:
+    """Concatenate every text display in a Components V2 layout view."""
+    return "\n".join(
+        child.content for child in view.walk_children() if isinstance(child, discord.ui.TextDisplay)
+    )

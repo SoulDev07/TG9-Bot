@@ -26,11 +26,6 @@ class CaseHistoryPaginationView(BasePaginationView["ModCase"]):
         super().__init__(items=cases, invoker_id=invoker_id, page_size=page_size)
         self.target_user = target_user
 
-    @property
-    def cases(self) -> list[ModCase]:
-        """Convenience property for accessing the case records."""
-        return self.items
-
     def build_embed(self) -> discord.Embed:
         """Construct the embed for the active page."""
         page_cases = self.get_current_page_items()
@@ -52,7 +47,7 @@ class CaseHistoryPaginationView(BasePaginationView["ModCase"]):
             )
 
         return make_embed(
-            title=f"Moderation History: {self.target_user} ({len(self.cases)} total)",
+            title=f"Moderation History: {self.target_user} ({len(self.items)} total)",
             description="\n".join(entries),
             color=EmbedColor.WARNING,
             footer=(

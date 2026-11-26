@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import discord
-
-if TYPE_CHECKING:
-    from core.db.models import ModCase
 
 
 class EmbedColor:
@@ -94,35 +91,3 @@ def info_embed(
 ) -> discord.Embed:
     """Create a blue/purple informational embed."""
     return make_embed(title=title, description=description, color=EmbedColor.INFO, **kwargs)
-
-
-def modlog_case_embed(
-    case: ModCase,
-    user: discord.User | discord.Member | None = None,
-    moderator: discord.User | discord.Member | None = None,
-) -> discord.Embed:
-    """Construct a standardized embed representing a recorded moderation case."""
-    action_colors = {
-        "warn": EmbedColor.WARNING,
-        "kick": 0xFFA500,
-        "ban": EmbedColor.ERROR,
-        "unban": EmbedColor.SUCCESS,
-        "timeout": EmbedColor.WARNING,
-    }
-    color = action_colors.get(case.action.lower(), EmbedColor.INFO)
-    user_display = f"{user} ({user.id})" if user else f"User ID: {case.user_id}"
-    mod_display = (
-        f"{moderator} ({moderator.id})" if moderator else f"Moderator ID: {case.moderator_id}"
-    )
-
-    return make_embed(
-        title=f"Case #{case.case_number} | {case.action.upper()}",
-        color=color,
-        fields=[
-            ("Target", user_display, True),
-            ("Moderator", mod_display, True),
-            ("Reason", case.reason, False),
-        ],
-        timestamp=case.created_at,
-        footer=f"Case ID: {case.id or case.case_number}",
-    )

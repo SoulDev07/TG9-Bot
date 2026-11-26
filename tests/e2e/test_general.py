@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import discord.ext.test as dpytest
+import pytest
+from discord.ext import commands
 
 from tests.e2e.conftest import last_embed, say
 
@@ -28,9 +30,15 @@ async def test_avatar_and_serverinfo(e2e_bot, admin, guild):
     assert "Members" in str(embed.to_dict())
 
 
-async def test_poll_posts_voting_view(e2e_bot, admin):
-    await say("!poll Pizza or pasta?", admin)
-    assert "Pizza or pasta?" in str(last_embed().to_dict())
+async def test_poll_posts_poll(e2e_bot, admin):
+    await say('!poll "Pizza or pasta?" "Pizza|Pasta" 2', admin)
+    # dpytest does not model message polls; the payload itself is covered by unit tests.
+    assert dpytest.get_message() is not None
+
+
+async def test_poll_rejects_single_answer(e2e_bot, admin):
+    with pytest.raises(commands.BadArgument):
+        await say('!poll "Pizza?" Only', admin)
 
 
 async def test_support_server_without_link(e2e_bot, admin):

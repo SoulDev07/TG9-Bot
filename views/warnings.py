@@ -28,11 +28,6 @@ class WarningHistoryPaginationView(BasePaginationView["WarningRecord"]):
         self.target_user = target_user
         self.active_points = active_points
 
-    @property
-    def warnings(self) -> list[WarningRecord]:
-        """Convenience property for accessing warning records."""
-        return self.items
-
     def build_embed(self) -> discord.Embed:
         """Construct the embed for the active page."""
         page_warnings = self.get_current_page_items()

@@ -113,7 +113,10 @@ class TestGeneral:
         assert len(sent_embeds(ctx)) == 2
 
     async def test_poll_and_serverinfo(self, cog, ctx):
-        await cog.poll.callback(cog, ctx, question="Favorite fruit?")
+        await cog.poll.callback(cog, ctx, question="Favorite fruit?", answers="Apple|Pear")
+        poll = ctx.send.await_args.kwargs["poll"]
+        assert poll.question == "Favorite fruit?"
+        assert [a.text for a in poll.answers] == ["Apple", "Pear"]
         await cog.serverinfo.callback(cog, ctx)
         assert ctx.send.await_count == 2
 

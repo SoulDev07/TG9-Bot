@@ -9,8 +9,9 @@ import discord
 from discord.ext import commands
 
 from core import checks
+from core.cards import NO_MENTIONS, modlog_case_card
 from core.context import GuildContext
-from core.embeds import error_embed, info_embed, modlog_case_embed, success_embed
+from core.embeds import error_embed, info_embed, success_embed
 from core.logger import get_logger
 from core.modules import ModuleCog
 from services.moderation import edit_case_reason
@@ -45,7 +46,7 @@ class Cases(ModuleCog, name="cases"):
                 description=(
                     "Subcommands available:\n"
                     "• `/case view <case_id>`: Look up details of a past moderation case\n"
-                    "• `/case edit <case_id> <new_reason>`: Live-edit case reason and audit embed"
+                    "• `/case edit <case_id> <new_reason>`: Live-edit case reason and audit card"
                 ),
             )
             await ctx.send(embed=embed)
@@ -72,8 +73,10 @@ class Cases(ModuleCog, name="cases"):
             with contextlib.suppress(discord.HTTPException):
                 mod = await self.bot.fetch_user(case.moderator_id)
 
-        embed = modlog_case_embed(case, user=target, moderator=mod)
-        await ctx.send(embed=embed)
+        await ctx.send(
+            view=modlog_case_card(case, user=target, moderator=mod),
+            allowed_mentions=NO_MENTIONS,
+        )
 
     @case_group.command(
         name="edit",

@@ -8,7 +8,7 @@ dependencies = [
     "discord.py[speed]>=2.7.0",
     "aiohttp>=3.14.5",
     "aiosqlite>=0.22.1",
-    "pydantic>=2.14.3",
+    "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "python-dotenv>=1.2.4",
     "structlog>=26.1.0",
@@ -25,7 +25,7 @@ compile-bytecode = true
 
 [dependency-groups]
 dev = [
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",

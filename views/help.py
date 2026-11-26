@@ -52,7 +52,7 @@ CATEGORIES = {
             "• `/purge after <message_id>`: Purge messages sent after a target ID\n\n"
             "**Case Auditing:**\n"
             "• `/case view <id>`: Inspect historical case and moderator\n"
-            "• `/case edit <id> <reason>`: Live-edit database and Discord audit log embed\n"
+            "• `/case edit <id> <reason>`: Live-edit database and Discord audit log card\n"
             "• `/cases user <member>`: Search member moderation infraction history"
         ),
     },
@@ -69,7 +69,7 @@ CATEGORIES = {
             "• `/remindme <duration> <note>`: Set scheduled personal reminder or timer\n"
             "• `/reminders list | delete`: Manage active reminders and timers\n"
             "• `/remindrepeat <interval> <text>`: Schedule repeating server broadcasts\n"
-            "• `/poll <question>`: Create an interactive button-based voting poll"
+            "• `/poll <question> [answers] [hours] [multiple]`: Create a Discord poll"
         ),
     },
     "fun": {
@@ -130,7 +130,7 @@ class HelpCategorySelect(discord.ui.Select["HelpMenuView"]):
             discord.SelectOption(
                 label="General Utilities",
                 value="general",
-                description="Bot info, ping, prefix, and live voting polls",
+                description="Bot info, ping, prefix, and polls",
                 emoji="🛠️",
             ),
             discord.SelectOption(
@@ -208,7 +208,7 @@ class HelpMenuView(discord.ui.View):
             "• **Plug & Play Setup:** Run `/setup` for interactive channel and role selection\n"
             "• **Live Settings:** Run `/settings` to toggle modules on and off in real-time\n"
             "• **Tiered Warnings:** Point weights, automatic decay, and threshold escalations\n"
-            "• **ModLog Cases:** Sequentially numbered cases with live audit embed editing\n\n"
+            "• **ModLog Cases:** Sequentially numbered cases with live audit card editing\n\n"
             "*Select a category from the dropdown menu below to view full command syntax.*"
         )
 

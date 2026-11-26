@@ -146,7 +146,7 @@ class CaseRepository(BaseRepository):
             return cursor.rowcount > 0
 
     async def update_message_id(self, guild_id: int, case_number: int, message_id: int) -> None:
-        """Record the Discord audit log message ID associated with a case embed."""
+        """Record the Discord audit log message ID associated with a case card."""
         async with self.db.write() as conn:
             await conn.execute(
                 """

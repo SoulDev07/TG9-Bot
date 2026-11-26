@@ -1,4 +1,4 @@
-"""Stores fun commands of Bot"""
+"""Fun and mini-game commands cog."""
 
 from __future__ import annotations
 

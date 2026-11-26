@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
+from core.cards import NO_MENTIONS
 from core.exceptions import HierarchyError
 from services.moderation import (
     ban_member,
@@ -26,6 +27,7 @@ from tests.helpers import (
     FakeGuild,
     drain_background_tasks,
     make_member,
+    view_text,
 )
 
 TARGET_ID = 500
@@ -161,8 +163,9 @@ class TestEditCaseReason:
         assert updated.reason == "corrected reason"
         assert (await bot.case_repo.get_case(guild.id, 1)).reason == "corrected reason"  # type: ignore[union-attr]
         channel.fetch_message.assert_awaited_once_with(4242)
-        embed = logged.edit.await_args.kwargs["embed"]
-        assert "corrected reason" in [f.value for f in embed.fields]
+        kwargs = logged.edit.await_args.kwargs
+        assert kwargs["allowed_mentions"] is NO_MENTIONS
+        assert "corrected reason" in view_text(kwargs["view"])
 
     async def test_missing_modlog_message_does_not_fail_the_edit(
         self, ctx, bot, guild, target

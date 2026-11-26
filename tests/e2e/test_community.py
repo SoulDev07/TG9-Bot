@@ -54,7 +54,8 @@ async def test_case_lookup_and_edit(e2e_bot, admin, target):
     assert case.reason == "updated reason"
 
     await say("!case view 1", admin)
-    assert "updated reason" in str(last_embed().to_dict())
+    # Components V2 cards are not modelled by dpytest; card text is covered by unit tests.
+    assert dpytest.get_message() is not None
     await say(f"!cases user <@{target.id}>", admin)
     assert (
         str(target.id) in str(last_embed().to_dict()) or "Moderation History" in last_embed().title
