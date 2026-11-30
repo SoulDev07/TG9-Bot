@@ -9,29 +9,31 @@ import discord
 from core.exceptions import HierarchyError
 
 if TYPE_CHECKING:
-    from core.context import GuildContext
+    from bot import Tg9Bot
 
 
-def validate_hierarchy(ctx: GuildContext, target: discord.Member) -> None:
-    """Check that the invoker and the bot may act on ``target``.
+def validate_hierarchy(
+    bot: Tg9Bot,
+    guild: discord.Guild,
+    actor: discord.Member | discord.User,
+    target: discord.Member,
+) -> None:
+    """Check that ``actor`` and the bot may act on ``target``.
 
     Raises:
-        HierarchyError: If the target is protected or outranks the invoker or the bot.
+        HierarchyError: If the target is protected or outranks the actor or the bot.
     """
-    guild = ctx.guild
-    author = ctx.author
-
     if target.id == guild.owner_id:
         raise HierarchyError("You cannot perform moderation actions against the server owner.")
     if target.id == guild.me.id:
         raise HierarchyError("I cannot perform moderation actions against myself.")
-    if target.id == author.id:
+    if target.id == actor.id:
         raise HierarchyError("You cannot perform moderation actions against yourself.")
 
-    can_override = ctx.bot.config.is_owner(author.id) or author.id == guild.owner_id
-    if not can_override and author.top_role <= target.top_role:
+    can_override = bot.config.is_owner(actor.id) or actor.id == guild.owner_id
+    if not can_override and isinstance(actor, discord.Member) and actor.top_role <= target.top_role:
         raise HierarchyError(
-            f"Your highest role ({author.top_role.mention}) must be strictly higher than "
+            f"Your highest role ({actor.top_role.mention}) must be strictly higher than "
             f"{target.mention}'s highest role ({target.top_role.mention})."
         )
 

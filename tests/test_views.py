@@ -318,6 +318,9 @@ class TestSelfRolesViews:
         member.add_roles = AsyncMock()
         member.remove_roles = AsyncMock()
 
+        guild.get_role = MagicMock(return_value=role1)
+        await bot.guild_repo.add_role(guild.id, 10, "selfrole")
+
         parent_view = discord.ui.View()
         select = SelfRoleSelect(roles=[role1], member=member)
         select._values = ["10"]
@@ -328,9 +331,6 @@ class TestSelfRolesViews:
         member.add_roles.assert_awaited_once()
 
         view = PersistentSelfRoleView()
-        inter.guild.get_role = MagicMock(return_value=role1)
-        inter.guild.me.top_role = MagicMock(position=100)
-        await bot.guild_repo.add_role(guild.id, 10, "selfrole")
         await view.open_picker_button.callback(inter)
 
 

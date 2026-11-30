@@ -74,7 +74,6 @@ class BlacklistRepository(BaseRepository):
                 """,
                 (user_id, reason, now_iso, created_by),
             )
-            await conn.commit()
 
         self._cache.add(user_id)
         return BlacklistEntry(
@@ -91,7 +90,6 @@ class BlacklistRepository(BaseRepository):
                 "DELETE FROM blacklist WHERE user_id = ?",
                 (user_id,),
             )
-            await conn.commit()
             removed = cursor.rowcount > 0
 
         if removed:
@@ -110,15 +108,7 @@ class BlacklistRepository(BaseRepository):
                 (user_id,),
             )
             row = await cursor.fetchone()
-            if not row:
-                return None
-
-            return BlacklistEntry(
-                user_id=row["user_id"],
-                reason=row["reason"],
-                created_at=datetime.fromisoformat(row["created_at"]),
-                created_by=row["created_by"],
-            )
+        return BlacklistEntry.model_validate(dict(row)) if row else None
 
     async def get_all(self) -> list[BlacklistEntry]:
         """Fetch all blacklisted user records."""
@@ -131,12 +121,4 @@ class BlacklistRepository(BaseRepository):
                 """
             )
             rows = await cursor.fetchall()
-            return [
-                BlacklistEntry(
-                    user_id=row["user_id"],
-                    reason=row["reason"],
-                    created_at=datetime.fromisoformat(row["created_at"]),
-                    created_by=row["created_by"],
-                )
-                for row in rows
-            ]
+        return [BlacklistEntry.model_validate(dict(row)) for row in rows]

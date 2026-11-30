@@ -10,7 +10,9 @@ from discord.ext import commands
 
 from core import checks
 from core.context import GuildContext
-from core.embeds import error_embed, info_embed, success_embed, warning_embed
+from core.db.models import RoleType
+from core.embeds import info_embed, success_embed, warning_embed
+from core.exceptions import UserFacingError
 from services.settings_transfer import (
     MAX_IMPORT_BYTES,
     SettingsImportError,
@@ -30,7 +32,7 @@ if TYPE_CHECKING:
 class Setup(commands.Cog, name="setup"):
     """Server Configuration & Interactive UI Setup"""
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     @commands.hybrid_command(
@@ -40,14 +42,14 @@ class Setup(commands.Cog, name="setup"):
     @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def setup(self, ctx: GuildContext):
+    async def setup(self, ctx: GuildContext) -> None:
         """Launch the interactive setup wizard with channel and role pickers."""
         settings = await self.bot.guild_repo.get_or_create(
             ctx.guild.id,
             default_prefix=self.bot.config.prefix,
         )
-        admin_roles = await self.bot.guild_repo.get_roles(ctx.guild.id, "admin")
-        mod_roles = await self.bot.guild_repo.get_roles(ctx.guild.id, "mod")
+        admin_roles = await self.bot.guild_repo.get_roles(ctx.guild.id, RoleType.ADMIN)
+        mod_roles = await self.bot.guild_repo.get_roles(ctx.guild.id, RoleType.MOD)
 
         view = SetupWizardView(
             bot=self.bot,
@@ -70,7 +72,7 @@ class Setup(commands.Cog, name="setup"):
     @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def settings(self, ctx: GuildContext):
+    async def settings(self, ctx: GuildContext) -> None:
         """Open the interactive settings dashboard with dynamic module toggle buttons."""
         view = SettingsDashboardView(
             bot=self.bot,
@@ -88,7 +90,7 @@ class Setup(commands.Cog, name="setup"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def settings_export(self, ctx: GuildContext):
+    async def settings_export(self, ctx: GuildContext) -> None:
         """Send the server configuration as a JSON file (no cases, warnings or user data)."""
         payload = await export_settings(self.bot, ctx.guild)
         await ctx.send(
@@ -110,25 +112,18 @@ class Setup(commands.Cog, name="setup"):
     @discord.app_commands.describe(file="A JSON file produced by /settings export")
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def settings_import(self, ctx: GuildContext, file: discord.Attachment):
+    async def settings_import(self, ctx: GuildContext, file: discord.Attachment) -> None:
         """Preview and apply a settings export, replacing this server's current configuration."""
         if file.size > MAX_IMPORT_BYTES:
-            await ctx.send(
-                embed=error_embed(
-                    title="File Too Large",
-                    description=f"Settings files are limited to {MAX_IMPORT_BYTES // 1000} KB.",
-                ),
-                ephemeral=True,
+            raise UserFacingError(
+                f"Settings files are limited to {MAX_IMPORT_BYTES // 1000} KB.",
+                title="File Too Large",
             )
-            return
 
         try:
             document = parse_settings(await file.read())
         except SettingsImportError as exc:
-            await ctx.send(
-                embed=error_embed(title="Import Failed", description=str(exc)), ephemeral=True
-            )
-            return
+            raise UserFacingError(str(exc), title="Import Failed") from exc
 
         plan = plan_import(ctx.guild, document)
         description = "\n".join(plan.summary_lines())
@@ -171,5 +166,5 @@ class Setup(commands.Cog, name="setup"):
         )
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Setup(bot))

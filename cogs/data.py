@@ -24,7 +24,7 @@ logger = get_logger()
 class Data(commands.Cog, name="data"):
     """Server Data Management"""
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     async def cog_load(self) -> None:
@@ -66,7 +66,7 @@ class Data(commands.Cog, name="data"):
     @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
     @checks.guildowner()
-    async def data(self, ctx: GuildContext):
+    async def data(self, ctx: GuildContext) -> None:
         """Explain what is stored and how to delete it."""
         if ctx.invoked_subcommand is not None:
             return
@@ -86,7 +86,7 @@ class Data(commands.Cog, name="data"):
     @data.command(name="delete", description="Permanently delete all data stored for this server")
     @commands.guild_only()
     @checks.guildowner()
-    async def data_delete(self, ctx: GuildContext):
+    async def data_delete(self, ctx: GuildContext) -> None:
         """Erase every record stored for this server after confirmation."""
         view = ConfirmView(invoker_id=ctx.author.id, confirm_label="Delete all server data")
         prompt = await ctx.send(
@@ -121,5 +121,5 @@ class Data(commands.Cog, name="data"):
         )
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Data(bot))

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import discord.ext.test as dpytest
 import pytest
+from discord.ext import commands
 
-from core.exceptions import HierarchyError, MissingRoleOrPermission
+from core.exceptions import HierarchyError, MissingRoleOrPermission, UserFacingError
 from tests.e2e.conftest import last_embed, say
 
 
@@ -30,10 +31,10 @@ async def test_timeout_and_untimeout_create_cases(e2e_bot, admin, target):
 
 
 async def test_timeout_rejects_bad_durations(e2e_bot, admin, target):
-    await say(f"!timeout <@{target.id}> nonsense", admin)
-    assert dpytest.get_embed().title == "Invalid Duration"
-    await say(f"!timeout <@{target.id}> 60d", admin)
-    assert "28 days" in dpytest.get_embed().description
+    with pytest.raises(commands.BadArgument, match="Could not read"):
+        await say(f"!timeout <@{target.id}> nonsense", admin)
+    with pytest.raises(commands.BadArgument, match="28 days"):
+        await say(f"!timeout <@{target.id}> 60d", admin)
 
 
 async def test_kick_records_case(e2e_bot, admin, target):
@@ -57,13 +58,13 @@ async def test_tempban_schedules_unban(e2e_bot, admin, target):
 
 
 async def test_tempban_rejects_bad_duration(e2e_bot, admin, target):
-    await say(f"!tempban <@{target.id}> forever", admin)
-    assert "Invalid duration" in dpytest.get_embed().description
+    with pytest.raises(commands.BadArgument, match="Could not read"):
+        await say(f"!tempban <@{target.id}> forever", admin)
 
 
 async def test_softban_validates_days(e2e_bot, admin, target):
-    await say(f"!softban <@{target.id}> 9 oops", admin)
-    assert "between 1 and 7" in dpytest.get_embed().description
+    with pytest.raises(commands.RangeError):
+        await say(f"!softban <@{target.id}> 9 oops", admin)
 
 
 async def test_cannot_moderate_bot_itself(e2e_bot, admin):
@@ -73,13 +74,13 @@ async def test_cannot_moderate_bot_itself(e2e_bot, admin):
 
 @pytest.mark.parametrize("command", ["unban abc", "hackban abc"])
 async def test_non_numeric_ids_rejected(e2e_bot, admin, command):
-    await say(f"!{command}", admin)
-    assert dpytest.get_embed().description
+    with pytest.raises(commands.BadArgument, match="valid Discord ID"):
+        await say(f"!{command}", admin)
 
 
 async def test_massban_without_valid_ids(e2e_bot, admin):
-    await say("!massban abc def", admin)
-    assert "No valid numeric" in dpytest.get_embed().description
+    with pytest.raises(commands.BadArgument, match="No valid numeric"):
+        await say("!massban abc def", admin)
 
 
 async def test_roles_configuration_roundtrip(e2e_bot, admin, guild):
@@ -93,10 +94,10 @@ async def test_roles_configuration_roundtrip(e2e_bot, admin, guild):
 
     await say(f"!roles remove mod <@&{role.id}>", admin)
     assert dpytest.get_embed().title == "Role Removed"
-    await say(f"!roles remove mod <@&{role.id}>", admin)
-    assert dpytest.get_embed().title == "Role Not Found"
-    await say(f"!roles add bogus <@&{role.id}>", admin)
-    assert dpytest.get_embed().title == "Invalid Role Type"
+    with pytest.raises(UserFacingError, match="not registered"):
+        await say(f"!roles remove mod <@&{role.id}>", admin)
+    with pytest.raises(commands.BadLiteralArgument):
+        await say(f"!roles add bogus <@&{role.id}>", admin)
 
 
 async def test_configured_mod_role_grants_access(e2e_bot, admin, guild):

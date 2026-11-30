@@ -126,7 +126,14 @@ class DatabaseManager:
 
     @asynccontextmanager
     async def write(self) -> AsyncIterator[aiosqlite.Connection]:
-        """Acquire the dedicated writer connection under exclusive writer lock."""
+        """Run a block as one atomic transaction on the dedicated writer connection.
+
+        The outermost ``write()`` commits when the block exits cleanly and rolls back when it
+        raises. Nested ``write()`` calls (including those made by other repositories) join the
+        enclosing transaction, so a service can wrap several repository calls in a single
+        ``async with db.write():`` to make them all-or-nothing. Reads inside the block see its
+        uncommitted changes and, because the writer lock is held, cannot race other writers.
+        """
         writer = _current_writer.get()
         if writer is not None:
             yield writer
@@ -136,6 +143,7 @@ class DatabaseManager:
         token = _current_writer.set(conn)
         try:
             yield conn
+            await conn.commit()
         except BaseException:
             await conn.rollback()
             raise

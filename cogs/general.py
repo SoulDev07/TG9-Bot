@@ -12,7 +12,8 @@ import humanize
 from discord.ext import commands
 
 from core.context import BotContext, GuildContext
-from core.embeds import error_embed, make_embed, success_embed
+from core.embeds import make_embed, success_embed
+from core.exceptions import UserFacingError
 from core.modules import ModuleCog
 from core.polls import DEFAULT_ANSWERS, build_poll
 from core.version import VERSION
@@ -26,7 +27,7 @@ class General(ModuleCog, name="general"):
 
     module_name = "general"
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     @commands.hybrid_command(
@@ -34,7 +35,7 @@ class General(ModuleCog, name="general"):
         aliases=["botinfo", "stats"],
         description="Get bot information, status, and uptime",
     )
-    async def info(self, ctx: BotContext):
+    async def info(self, ctx: BotContext) -> None:
         """Get information and runtime statistics about the Bot."""
         now = datetime.now(UTC)
         start_time = self.bot.start_time
@@ -74,7 +75,7 @@ class General(ModuleCog, name="general"):
         aliases=["latency"],
         description="Check bot latency and gateway responsiveness",
     )
-    async def ping(self, ctx: BotContext):
+    async def ping(self, ctx: BotContext) -> None:
         """Check the bot's gateway latency and message roundtrip speed."""
         gateway_ms = round(self.bot.latency * 1000)
 
@@ -102,7 +103,7 @@ class General(ModuleCog, name="general"):
         description="View or set the custom command prefix for this server",
     )
     @commands.guild_only()
-    async def prefix(self, ctx: GuildContext, *, new_prefix: str | None = None):
+    async def prefix(self, ctx: GuildContext, *, new_prefix: str | None = None) -> None:
         """View or configure the server command prefix."""
         settings = await self.bot.guild_repo.get_or_create(
             ctx.guild.id,
@@ -122,24 +123,17 @@ class General(ModuleCog, name="general"):
         has_manage_guild = ctx.author.guild_permissions.manage_guild
         has_admin_role = await self.bot.guild_repo.has_role_type(ctx.author, "admin")
         if not (is_owner or is_guild_owner or has_manage_guild or has_admin_role):
-            embed = error_embed(
+            raise UserFacingError(
+                "You need `Manage Server` permission or an Administrator role "
+                "to change the bot prefix.",
                 title="Permission Denied",
-                description=(
-                    "You need `Manage Server` permission or an Administrator role "
-                    "to change the bot prefix."
-                ),
             )
-            await ctx.send(embed=embed)
-            return
 
         clean_prefix = new_prefix.strip()
         if not clean_prefix or len(clean_prefix) > 10:
-            embed = error_embed(
-                title="Invalid Prefix",
-                description="Prefix length must be between 1 and 10 characters.",
+            raise UserFacingError(
+                "Prefix length must be between 1 and 10 characters.", title="Invalid Prefix"
             )
-            await ctx.send(embed=embed)
-            return
 
         await self.bot.guild_repo.update_prefix(ctx.guild.id, clean_prefix)
         embed = success_embed(
@@ -153,7 +147,7 @@ class General(ModuleCog, name="general"):
         aliases=["support"],
         description="Get support server invite link",
     )
-    async def server(self, ctx: BotContext):
+    async def server(self, ctx: BotContext) -> None:
         """Get the invite link for the bot's support server."""
         server_link = self.bot.config.invite_link
         if not server_link:
@@ -188,7 +182,7 @@ class General(ModuleCog, name="general"):
         answers: str = DEFAULT_ANSWERS,
         hours: int = 24,
         multiple: bool = False,
-    ):
+    ) -> None:
         """Create a Discord poll (prefix: ``!poll "Question" "A|B|C" 24 false``)."""
         await ctx.send(poll=build_poll(question, answers, hours, multiple))
 
@@ -198,7 +192,9 @@ class General(ModuleCog, name="general"):
         description="Get detailed user profile and member information",
     )
     @discord.app_commands.describe(member="The user or member to inspect (defaults to you)")
-    async def userinfo(self, ctx: BotContext, member: discord.Member | discord.User | None = None):
+    async def userinfo(
+        self, ctx: BotContext, member: discord.Member | discord.User | None = None
+    ) -> None:
         """Get detailed profile and membership information about a user."""
         target = member or ctx.author
         created_ts = int(target.created_at.timestamp())
@@ -259,7 +255,7 @@ class General(ModuleCog, name="general"):
         description="Get detailed statistics and metrics about this server",
     )
     @commands.guild_only()
-    async def serverinfo(self, ctx: GuildContext):
+    async def serverinfo(self, ctx: GuildContext) -> None:
         """Get detailed statistics and metrics about the current server."""
         guild = ctx.guild
         created_ts = int(guild.created_at.timestamp())
@@ -307,7 +303,9 @@ class General(ModuleCog, name="general"):
         description="Display full resolution avatar for a user",
     )
     @discord.app_commands.describe(user="The user whose avatar to view (defaults to you)")
-    async def avatar(self, ctx: BotContext, user: discord.User | discord.Member | None = None):
+    async def avatar(
+        self, ctx: BotContext, user: discord.User | discord.Member | None = None
+    ) -> None:
         """Display full resolution avatar for a user."""
         target = user or ctx.author
         avatar_url = target.display_avatar.url
@@ -320,5 +318,5 @@ class General(ModuleCog, name="general"):
         await ctx.send(embed=embed)
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(General(bot))

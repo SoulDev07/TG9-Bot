@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 from typing import TYPE_CHECKING
 
 import discord
 
 from core.embeds import make_embed
 from core.modules import MODULES, ModuleSpec
-from views.utils import disable_items
+from views.base import BaseView
 
 if TYPE_CHECKING:
     from bot import Tg9Bot
@@ -52,8 +51,10 @@ class RefreshButton(discord.ui.Button["SettingsDashboardView"]):
         await self.view.refresh(interaction)
 
 
-class SettingsDashboardView(discord.ui.View):
+class SettingsDashboardView(BaseView):
     """Dashboard view displaying guild config and one toggle button per registered module."""
+
+    denied_message = "You cannot interact with another administrator's settings dashboard."
 
     def __init__(
         self,
@@ -61,12 +62,10 @@ class SettingsDashboardView(discord.ui.View):
         guild: discord.Guild,
         invoker_id: int,
     ) -> None:
-        super().__init__(timeout=300.0)
+        super().__init__(invoker_id=invoker_id, timeout=300.0)
         self.bot = bot
         self.guild = guild
-        self.invoker_id = invoker_id
         self._module_states: dict[str, bool] = {}
-        self.message: discord.Message | None = None
 
     async def initialize(self) -> None:
         """Fetch current module states from the database and sync button visuals."""
@@ -147,20 +146,3 @@ class SettingsDashboardView(discord.ui.View):
             ],
             footer="Tg9 Settings Dashboard • Click toggle buttons to change module states",
         )
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Ensure only the administrator who opened the dashboard can use it."""
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You cannot interact with another administrator's settings dashboard.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    async def on_timeout(self) -> None:
-        """Disable all dashboard buttons when timeout expires."""
-        disable_items(self)
-        if self.message:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=self)

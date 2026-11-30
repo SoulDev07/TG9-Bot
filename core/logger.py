@@ -55,9 +55,10 @@ def setup_logging(
 
     logging.getLogger("aiosqlite").setLevel(logging.WARNING)
 
-    return structlog.get_logger()
+    return get_logger()
 
 
 def get_logger(*args: str, **initial_values: object) -> structlog.stdlib.BoundLogger:
     """Obtain a structured logger instance with optional bound context."""
-    return structlog.get_logger(*args, **initial_values)
+    logger: structlog.stdlib.BoundLogger = structlog.get_logger(*args, **initial_values)
+    return logger

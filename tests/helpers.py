@@ -121,11 +121,19 @@ def make_context(bot: Any, guild: FakeGuild, author: MagicMock) -> SimpleNamespa
     )
 
 
-async def drain_background_tasks() -> None:
-    """Wait for fire-and-forget modlog dispatches started by the moderation service."""
-    from services import moderation
+_pending_events: set[asyncio.Task[None]] = set()
 
-    pending = list(moderation._background_tasks)
+
+def run_in_background(coro: Any) -> None:
+    """Stand-in for ``bot.dispatch``: run an event handler as a task the tests can await."""
+    task = asyncio.ensure_future(coro)
+    _pending_events.add(task)
+    task.add_done_callback(_pending_events.discard)
+
+
+async def drain_background_tasks() -> None:
+    """Wait for modlog events dispatched by the moderation service to finish."""
+    pending = list(_pending_events)
     if pending:
         await asyncio.gather(*pending)
 

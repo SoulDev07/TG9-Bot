@@ -29,6 +29,7 @@ MODULES: dict[str, ModuleSpec] = {
     spec.name: spec
     for spec in (
         ModuleSpec("moderation", "Moderation", "Kick, ban, timeout, roles, announcements", "🛡️"),
+        ModuleSpec("selfroles", "Self Roles", "Member-assignable role menus", "🎭"),
         ModuleSpec("warnings", "Warnings", "Warning points, decay and auto-escalation", "⚠️"),
         ModuleSpec("cases", "Cases", "Moderation case lookup and editing", "🗂️"),
         ModuleSpec("cleanup", "Cleanup", "Message purge suite", "🧹"),
@@ -62,5 +63,5 @@ class ModuleCog(commands.Cog):
 
     module_name: ClassVar[str]
 
-    async def cog_check(self, ctx: Context) -> bool:  # type: ignore[override]
+    async def cog_check(self, ctx: Context) -> bool:
         return await ensure_module_enabled(ctx, self.module_name)

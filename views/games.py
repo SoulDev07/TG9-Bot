@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import random
 
 import discord
 
 from core.embeds import EmbedColor, make_embed
+from views.base import BaseView
+from views.utils import disable_items
 
 CHOICES = {
     "rock": 0,
@@ -21,23 +24,14 @@ EMOJIS = {
 }
 
 
-class RockPaperScissorsView(discord.ui.View):
+class RockPaperScissorsView(BaseView):
     """Interactive button-based Rock, Paper, Scissors game."""
 
-    def __init__(self, invoker: discord.User | discord.Member, timeout: float = 60.0) -> None:
-        super().__init__(timeout=timeout)
-        self.invoker = invoker
-        self.message: discord.Message | None = None
+    denied_message = "You cannot play in someone else's game. Start your own with `/rps`!"
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Enforce that only the game challenger can press buttons."""
-        if interaction.user.id != self.invoker.id:
-            await interaction.response.send_message(
-                "You cannot play in someone else's game. Start your own with `/rps`!",
-                ephemeral=True,
-            )
-            return False
-        return True
+    def __init__(self, invoker: discord.User | discord.Member, timeout: float = 60.0) -> None:
+        super().__init__(invoker_id=invoker.id, timeout=timeout)
+        self.invoker = invoker
 
     async def _handle_choice(self, interaction: discord.Interaction, user_choice: str) -> None:
         """Evaluate round result against bot pick and render results."""
@@ -80,10 +74,7 @@ class RockPaperScissorsView(discord.ui.View):
             author_icon=self.invoker.display_avatar.url,
         )
 
-        for child in self.children:
-            if isinstance(child, discord.ui.Button):
-                child.disabled = True
-
+        disable_items(self)
         await interaction.response.edit_message(embed=embed, view=self)
         self.stop()
 
@@ -110,16 +101,12 @@ class RockPaperScissorsView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         """Disable buttons upon game timeout."""
-        for child in self.children:
-            if isinstance(child, discord.ui.Button):
-                child.disabled = True
+        disable_items(self)
         if self.message:
             timeout_embed = make_embed(
                 title="Game Timed Out",
                 description="No move was made in time. The game has ended.",
                 color=EmbedColor.INFO,
             )
-            try:
+            with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(embed=timeout_embed, view=self)
-            except discord.HTTPException:
-                pass

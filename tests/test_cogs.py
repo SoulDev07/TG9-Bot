@@ -16,7 +16,10 @@ from cogs.help import Help
 from cogs.moderation import Moderation
 from cogs.owner import Owner
 from cogs.reminders import Reminders
+from cogs.selfroles import SelfRoles
 from cogs.setup import Setup
+from cogs.staffroles import StaffRoles
+from cogs.utility import Utility
 from cogs.warnings import Warnings
 
 
@@ -38,7 +41,10 @@ async def test_cog_instantiation() -> None:
         Moderation(mock_bot),
         Owner(mock_bot),
         Reminders(mock_bot),
+        SelfRoles(mock_bot),
         Setup(mock_bot),
+        StaffRoles(mock_bot),
+        Utility(mock_bot),
         Warnings(mock_bot),
     ]
 
@@ -52,11 +58,8 @@ async def test_cog_instantiation() -> None:
 
     mod_cog = Moderation(mock_bot)
     mod_cmd_names = {c.name for c in mod_cog.get_commands()}
-    assert "slowmode" in mod_cmd_names
-    assert "announce" in mod_cmd_names
-    assert "selfroles" in mod_cmd_names
-    assert "selfrole" in mod_cmd_names
     assert "timeout" in mod_cmd_names
+    assert "massban" in mod_cmd_names
     assert "untimeout" in mod_cmd_names
     if hasattr(mod_cog, "cog_unload"):
         unload_res = mod_cog.cog_unload()
@@ -89,11 +92,17 @@ async def test_cog_instantiation() -> None:
     setup_map = {c.name: c for c in setup_cog.get_commands()}
     assert "config" in setup_map["settings"].aliases
 
-    mod_map = {c.name: c for c in mod_cog.get_commands()}
-    assert "echo" in mod_map["say"].aliases
-    assert "role" in mod_map["roles"].aliases
-    assert "sm" in mod_map["slowmode"].aliases
-    assert "broadcast" in mod_map["announce"].aliases
+    utility_map = {c.name: c for c in Utility(mock_bot).get_commands()}
+    assert {"say", "embed", "slowmode", "announce"} <= set(utility_map)
+    assert "echo" in utility_map["say"].aliases
+    assert "sm" in utility_map["slowmode"].aliases
+    assert "broadcast" in utility_map["announce"].aliases
+
+    staff_map = {c.name: c for c in StaffRoles(mock_bot).get_commands()}
+    assert "role" in staff_map["roles"].aliases
+
+    selfrole_names = {c.name for c in SelfRoles(mock_bot).get_commands()}
+    assert {"selfroles", "selfrole"} <= selfrole_names
 
     gen_map = {c.name: c for c in gen_cog.get_commands()}
     assert "botinfo" in gen_map["info"].aliases

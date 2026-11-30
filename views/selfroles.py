@@ -7,8 +7,16 @@ import discord
 from core.context import bot_from
 from core.embeds import error_embed, info_embed, make_embed, success_embed
 from core.logger import get_logger
+from services.selfroles import assignable_selfroles
+from views.base import BaseView
 
 logger = get_logger()
+
+PICKER_EMBED_DESCRIPTION = (
+    "Use the menu below to assign or remove roles:\n"
+    "• Roles with checkmarks are currently assigned to you.\n"
+    "• Check or uncheck roles and submit to update."
+)
 
 
 class SelfRoleSelect(discord.ui.Select):
@@ -44,7 +52,7 @@ class SelfRoleSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        """Handle member role toggle selection."""
+        """Apply the member's selection, re-checking that every added role is still safe."""
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message(
                 "This can only be used in a server.", ephemeral=True
@@ -54,16 +62,23 @@ class SelfRoleSelect(discord.ui.Select):
         member = interaction.user
         selected_ids = {int(v) for v in self.values}
 
-        to_add = []
-        to_remove = []
+        # The menu may be minutes old: an admin could since have un-configured a role or given
+        # it dangerous permissions. Only roles that are safe *right now* may be added.
+        safe_ids = {
+            r.id for r in await assignable_selfroles(bot_from(interaction), interaction.guild)
+        }
+
+        to_add: list[discord.Role] = []
+        to_remove: list[discord.Role] = []
+        refused: list[discord.Role] = []
 
         for role_id, role in self.roles_map.items():
             if role_id in selected_ids and role not in member.roles:
-                to_add.append(role)
+                (to_add if role_id in safe_ids else refused).append(role)
             elif role_id not in selected_ids and role in member.roles:
                 to_remove.append(role)
 
-        if not to_add and not to_remove:
+        if not to_add and not to_remove and not refused:
             embed = info_embed(
                 title="No Changes",
                 description="Your role selections are identical to your current roles.",
@@ -89,23 +104,33 @@ class SelfRoleSelect(discord.ui.Select):
             fields.append(("Added Roles", ", ".join(r.mention for r in to_add), False))
         if to_remove:
             fields.append(("Removed Roles", ", ".join(r.mention for r in to_remove), False))
+        if refused:
+            fields.append(
+                (
+                    "No Longer Available",
+                    ", ".join(r.mention for r in refused)
+                    + "\nThese roles can no longer be self-assigned.",
+                    False,
+                )
+            )
 
         embed = success_embed(
-            title="Roles Updated",
-            description="Your self-assigned roles have been successfully updated.",
+            title="Roles Updated" if (to_add or to_remove) else "Roles Unavailable",
+            description="Your self-assigned roles have been updated.",
             fields=fields,
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-class SelfRoleSelectView(discord.ui.View):
+class SelfRoleSelectView(BaseView):
     """Ephemeral view displaying the dropdown role picker."""
+
+    denied_message = "You cannot use another member's role menu."
 
     def __init__(
         self, roles: list[discord.Role], member: discord.Member, timeout: float = 180.0
     ) -> None:
-        super().__init__(timeout=timeout)
-        self.invoker_id = member.id
+        super().__init__(invoker_id=member.id, timeout=timeout)
         for index, chunk_start in enumerate(range(0, min(len(roles), 125), 25)):
             chunk = roles[chunk_start : chunk_start + 25]
             placeholder = (
@@ -115,22 +140,38 @@ class SelfRoleSelectView(discord.ui.View):
             )
             self.add_item(SelfRoleSelect(chunk, member, row=index, placeholder=placeholder))
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You cannot use another member's role menu.",
-                ephemeral=True,
-            )
-            return False
-        return True
+
+async def open_role_picker(interaction: discord.Interaction) -> None:
+    """Respond to ``interaction`` with an ephemeral picker of the roles assignable right now."""
+    guild = interaction.guild
+    if not guild or not isinstance(interaction.user, discord.Member):
+        await interaction.response.send_message(
+            "This can only be used in a server.", ephemeral=True
+        )
+        return
+
+    roles = await assignable_selfroles(bot_from(interaction), guild)
+    if not roles:
+        embed = error_embed(
+            title="No Self-Roles Available",
+            description=(
+                "This server has no self-assignable roles right now. Roles that were deleted, "
+                "placed above my highest role or given moderation permissions are not offered."
+            ),
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+        return
+
+    embed = make_embed(title="🎭 Self-Assignable Roles", description=PICKER_EMBED_DESCRIPTION)
+    view = SelfRoleSelectView(roles=roles, member=interaction.user)
+    await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
 
-class PersistentSelfRoleView(discord.ui.View):
+class PersistentSelfRoleView(BaseView):
     """Persistent button view stationed in channels to launch ephemeral role pickers."""
 
-    def __init__(self, bot=None) -> None:
+    def __init__(self) -> None:
         super().__init__(timeout=None)
-        self.bot = bot
 
     @discord.ui.button(
         label="Pick Roles",
@@ -144,47 +185,4 @@ class PersistentSelfRoleView(discord.ui.View):
         button: discord.ui.Button,
     ) -> None:
         """Dynamically fetch self-roles for this guild and open an ephemeral picker."""
-        guild = interaction.guild
-        if not guild or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "This can only be used in a server.", ephemeral=True
-            )
-            return
-
-        bot = bot_from(interaction)
-        role_ids = await bot.guild_repo.get_roles(guild.id, "selfrole")
-
-        if not role_ids:
-            embed = error_embed(
-                title="No Self-Roles Configured",
-                description="There are currently no self-assignable roles configured on this server.",
-            )
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
-
-        available_roles = []
-        for rid in sorted(role_ids):
-            role = guild.get_role(rid)
-            if role is not None and role < guild.me.top_role and not role.managed:
-                available_roles.append(role)
-
-        if not available_roles:
-            embed = error_embed(
-                title="No Assignable Roles",
-                description=(
-                    "Configured self-roles either no longer exist or are higher than my highest role."
-                ),
-            )
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
-
-        embed = make_embed(
-            title="🎭 Self-Assignable Roles",
-            description=(
-                "Use the menu below to assign or remove roles:\n"
-                "• Roles with checkmarks are currently assigned to you.\n"
-                "• Check or uncheck roles and submit to update."
-            ),
-        )
-        view = SelfRoleSelectView(roles=available_roles, member=interaction.user)
-        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        await open_role_picker(interaction)

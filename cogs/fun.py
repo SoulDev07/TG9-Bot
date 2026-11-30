@@ -9,7 +9,7 @@ import discord
 from discord.ext import commands
 
 from core.context import BotContext
-from core.embeds import EmbedColor, error_embed, make_embed
+from core.embeds import EmbedColor, make_embed
 from core.modules import ModuleCog
 from views.games import RockPaperScissorsView
 
@@ -29,7 +29,7 @@ class Fun(ModuleCog, name="fun"):
 
     module_name = "fun"
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     def get_embed(
@@ -52,7 +52,7 @@ class Fun(ModuleCog, name="fun"):
         aliases=["flip", "coin"],
         description="Flip a coin",
     )
-    async def coinflip(self, ctx: BotContext):
+    async def coinflip(self, ctx: BotContext) -> None:
         """Flip a coin"""
         result = random.choice(["Heads", "Tails"])
         result_embed = self.get_embed(
@@ -68,7 +68,7 @@ class Fun(ModuleCog, name="fun"):
         aliases=["rockpaperscissors"],
         description="Play interactive Rock, Paper, Scissors with buttons",
     )
-    async def rock_paper_scissors(self, ctx: BotContext):
+    async def rock_paper_scissors(self, ctx: BotContext) -> None:
         """Play interactive Rock, Paper, Scissors with buttons."""
         view = RockPaperScissorsView(invoker=ctx.author)
         embed = self.get_embed(
@@ -89,22 +89,13 @@ class Fun(ModuleCog, name="fun"):
         sides="Number of sides per die (default: 6, max: 1000)",
         count="Number of dice to roll (default: 1, max: 20)",
     )
-    async def roll(self, ctx: BotContext, sides: int = 6, count: int = 1):
+    async def roll(
+        self,
+        ctx: BotContext,
+        sides: commands.Range[int, 2, 1000] = 6,
+        count: commands.Range[int, 1, 20] = 1,
+    ) -> None:
         """Roll dice with configurable sides and count."""
-        if count < 1 or count > 20:
-            await ctx.send(
-                embed=error_embed(description="Dice count must be between 1 and 20."),
-                ephemeral=True,
-            )
-            return
-
-        if sides < 2 or sides > 1000:
-            await ctx.send(
-                embed=error_embed(description="Sides per die must be between 2 and 1,000."),
-                ephemeral=True,
-            )
-            return
-
         rolls = [random.randint(1, sides) for _ in range(count)]
         total = sum(rolls)
 
@@ -123,7 +114,7 @@ class Fun(ModuleCog, name="fun"):
         description="Ask the magic 8-ball a question",
     )
     @discord.app_commands.describe(question="The question to ask the magic 8-ball")
-    async def eight_ball(self, ctx: BotContext, *, question: str):
+    async def eight_ball(self, ctx: BotContext, *, question: str) -> None:
         """Ask the magic 8-ball a question."""
         answers = [
             "It is certain.",
@@ -157,5 +148,5 @@ class Fun(ModuleCog, name="fun"):
         await ctx.send(embed=embed)
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Fun(bot))

@@ -10,6 +10,7 @@ from discord.ext import commands
 from core import checks
 from core.context import BotContext
 from core.embeds import error_embed, info_embed, make_embed, success_embed, warning_embed
+from core.exceptions import UserFacingError
 from core.logger import get_logger
 
 if TYPE_CHECKING:
@@ -21,12 +22,12 @@ logger = get_logger()
 class Owner(commands.Cog, name="owner"):
     """Owner Commands"""
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     @commands.command(name="sync")
     @checks.is_owner()
-    async def sync(self, ctx: BotContext, scope: str | None = None):
+    async def sync(self, ctx: BotContext, scope: str | None = None) -> None:
         """Sync application command tree across guild, global, or target guild scopes."""
         try:
             match scope:
@@ -118,7 +119,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="load")
     @checks.is_owner()
-    async def load_extension(self, ctx: BotContext, extension: str):
+    async def load_extension(self, ctx: BotContext, extension: str) -> None:
         """Load an extension module."""
         ext = extension if extension.startswith("cogs.") else f"cogs.{extension}"
         try:
@@ -139,7 +140,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="unload")
     @checks.is_owner()
-    async def unload_extension(self, ctx: BotContext, extension: str):
+    async def unload_extension(self, ctx: BotContext, extension: str) -> None:
         """Unload an extension module."""
         ext = extension if extension.startswith("cogs.") else f"cogs.{extension}"
         if ext == "cogs.owner":
@@ -168,7 +169,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="reload")
     @checks.is_owner()
-    async def reload_extension(self, ctx: BotContext, extension: str = "all"):
+    async def reload_extension(self, ctx: BotContext, extension: str = "all") -> None:
         """Reload an extension module or all modules."""
         if extension.lower() == "all":
             loaded_extensions = list(self.bot.extensions.keys())
@@ -219,7 +220,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="cogs", aliases=["extensions"])
     @checks.is_owner()
-    async def list_cogs(self, ctx: BotContext):
+    async def list_cogs(self, ctx: BotContext) -> None:
         """List all currently loaded cogs and extensions."""
         cogs_list = []
         for name, cog in self.bot.cogs.items():
@@ -247,7 +248,7 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.command(name="shutdown", aliases=["sd", "sleep"])
     @checks.is_owner()
-    async def shutdown(self, ctx: BotContext):
+    async def shutdown(self, ctx: BotContext) -> None:
         """Terminate the bot process safely."""
         logger.info("shutdown_invoked", author=str(ctx.author))
         embed = success_embed(description="Shutting down...")
@@ -256,185 +257,123 @@ class Owner(commands.Cog, name="owner"):
 
     @commands.group(name="blacklist")
     @checks.is_owner()
-    async def blacklist(self, ctx: BotContext):
+    async def blacklist(self, ctx: BotContext) -> None:
         """Manage global bot user blacklist."""
         if ctx.invoked_subcommand is None:
             entries = await self.bot.blacklist_repo.get_all()
             ids = [str(entry.user_id) for entry in entries]
-            embed = info_embed(
-                title=f"There are currently {len(ids)} blacklisted users",
-                description=f"{', '.join(ids)}" if ids else "No users are currently blacklisted.",
+            await ctx.send(
+                embed=info_embed(
+                    title=f"There are currently {len(ids)} blacklisted users",
+                    description=", ".join(ids) if ids else "No users are currently blacklisted.",
+                )
             )
-            await ctx.send(embed=embed)
 
     @blacklist.command(name="add")
     @checks.is_owner()
     async def blacklist_add(
         self,
         ctx: BotContext,
-        user: discord.User | None = None,
+        user: discord.User,
         *,
         reason: str = "No reason specified",
-    ):
+    ) -> None:
         """Add a user to the global blacklist."""
-        if user is None:
-            embed = error_embed(
-                title="Error!",
-                description="Please specify a valid user to add to the blacklist.",
-            )
-            await ctx.send(embed=embed)
-            return
+        if await self.bot.blacklist_repo.is_blacklisted(user.id):
+            raise UserFacingError(f"**{user.name}** is already in the blacklist.")
 
-        user_id = user.id
-        try:
-            if await self.bot.blacklist_repo.is_blacklisted(user_id):
-                embed = error_embed(
-                    title="Error!",
-                    description=f"**{user.name}** is already in the blacklist.",
-                )
-                await ctx.send(embed=embed)
-                return
-
-            await self.bot.blacklist_repo.add(user_id, reason=reason, created_by=ctx.author.id)
-            total_count = await self.bot.blacklist_repo.count()
-            logger.info("user_blacklisted", target_id=user_id, target_name=user.name)
-            embed = success_embed(
+        await self.bot.blacklist_repo.add(user.id, reason=reason, created_by=ctx.author.id)
+        total_count = await self.bot.blacklist_repo.count()
+        logger.info("user_blacklisted", target_id=user.id, target_name=user.name)
+        await ctx.send(
+            embed=success_embed(
                 title="User Blacklisted",
                 description=f"**{user.name}** has been successfully added to the blacklist.",
                 fields=[("Reason", reason, False)],
                 footer=f"There are now {total_count} users in the blacklist",
             )
-            await ctx.send(embed=embed)
-
-        except Exception as e:
-            logger.error("blacklist_add_failed", target_id=user_id, error=str(e))
-            embed = error_embed(
-                title="Error!",
-                description=(
-                    "An unknown error occurred when trying to add "
-                    f"**{user.name}** to the blacklist."
-                ),
-            )
-            await ctx.send(embed=embed)
+        )
 
     @blacklist.command(name="remove")
     @checks.is_owner()
-    async def blacklist_remove(self, ctx: BotContext, user: discord.User | None = None):
+    async def blacklist_remove(self, ctx: BotContext, user: discord.User) -> None:
         """Remove a user from the global blacklist."""
-        if user is None:
-            embed = error_embed(
-                title="Error!",
-                description="Please specify a valid user to remove from the blacklist.",
-            )
-            await ctx.send(embed=embed)
-            return
+        if not await self.bot.blacklist_repo.remove(user.id):
+            raise UserFacingError(f"**{user.name}** is not in the blacklist.")
 
-        user_id = user.id
-        try:
-            removed = await self.bot.blacklist_repo.remove(user_id)
-            if not removed:
-                embed = error_embed(
-                    title="Error!",
-                    description=f"**{user.name}** is not in the blacklist.",
-                )
-                await ctx.send(embed=embed)
-                return
-
-            total_count = await self.bot.blacklist_repo.count()
-            logger.info("user_unblacklisted", target_id=user_id, target_name=user.name)
-            embed = success_embed(
+        total_count = await self.bot.blacklist_repo.count()
+        logger.info("user_unblacklisted", target_id=user.id, target_name=user.name)
+        await ctx.send(
+            embed=success_embed(
                 title="User removed from blacklist",
                 description=f"**{user.name}** has been successfully removed from the blacklist",
                 footer=f"There are now {total_count} users in the blacklist",
             )
-            await ctx.send(embed=embed)
-
-        except Exception as e:
-            logger.error("blacklist_remove_failed", target_id=user_id, error=str(e))
-            embed = error_embed(
-                title="Error!",
-                description=f"**{user.name}** is not in the blacklist.",
-            )
-            await ctx.send(embed=embed)
+        )
 
     @commands.group(name="status")
     @checks.is_owner()
-    async def status(self, ctx: BotContext):
+    async def status(self, ctx: BotContext) -> None:
         """Manage rotating presence statuses."""
         if ctx.invoked_subcommand is None:
-            statuses = self.bot.config.statuses
-            embed = info_embed(
-                title=f"There are currently {len(statuses)} statuses",
-                description=f"{', '.join(str(item) for item in statuses)}",
+            statuses = await self.bot.status_repo.get_all()
+            await ctx.send(
+                embed=info_embed(
+                    title=f"There are currently {len(statuses)} statuses",
+                    description=", ".join(statuses) if statuses else "No statuses configured.",
+                )
             )
-            await ctx.send(embed=embed)
 
     @status.command(name="add")
     @checks.is_owner()
-    async def status_add(self, ctx: BotContext, sentence: str):
-        """Add a status to rotating presence list."""
-        if sentence in self.bot.config.statuses:
-            embed = error_embed(
-                title="Error!",
-                description=f"**{sentence}** is already in the statuses.",
-            )
-            await ctx.send(embed=embed)
-            return
+    async def status_add(self, ctx: BotContext, *, sentence: str) -> None:
+        """Add a status to the rotating presence list (saved across restarts)."""
+        if not await self.bot.status_repo.add(sentence):
+            raise UserFacingError(f"**{sentence}** is already in the statuses.")
 
-        self.bot.config.statuses.append(sentence)
         logger.info("status_added", status=sentence)
-        embed = success_embed(
-            title="Status Added",
-            description=f"**{sentence}** has been successfully added to rotating statuses.",
-            footer=f"There are now {len(self.bot.config.statuses)} statuses.",
+        total = len(await self.bot.status_repo.get_all())
+        await ctx.send(
+            embed=success_embed(
+                title="Status Added",
+                description=f"**{sentence}** has been successfully added to rotating statuses.",
+                footer=f"There are now {total} statuses.",
+            )
         )
-        await ctx.send(embed=embed)
 
     @status.command(name="remove")
     @checks.is_owner()
-    async def status_remove(self, ctx: BotContext, sentence: str):
-        """Remove a status from rotating presence list."""
-        if sentence not in self.bot.config.statuses:
-            embed = error_embed(
-                title="Error!",
-                description=f"**{sentence}** is not in the statuses.",
-            )
-            await ctx.send(embed=embed)
-            return
+    async def status_remove(self, ctx: BotContext, *, sentence: str) -> None:
+        """Remove a status from the rotating presence list."""
+        if not await self.bot.status_repo.remove(sentence):
+            raise UserFacingError(f"**{sentence}** is not in the statuses.")
 
-        self.bot.config.statuses.remove(sentence)
         logger.info("status_removed", status=sentence)
-        embed = success_embed(
-            title="Status Removed",
-            description=f"**{sentence}** has been successfully removed from rotating statuses.",
-            footer=f"There are now {len(self.bot.config.statuses)} statuses.",
+        total = len(await self.bot.status_repo.get_all())
+        await ctx.send(
+            embed=success_embed(
+                title="Status Removed",
+                description=f"**{sentence}** has been successfully removed from rotating statuses.",
+                footer=f"There are now {total} statuses.",
+            )
         )
-        await ctx.send(embed=embed)
 
     @status.command(name="set")
     @checks.is_owner()
-    async def status_set(self, ctx: BotContext, *, sentence: str):
+    async def status_set(self, ctx: BotContext, *, sentence: str) -> None:
         """Set immediate bot presence."""
-        try:
-            await ctx.bot.change_presence(
-                status=discord.Status.idle,
-                activity=discord.Game(sentence),
-            )
-            logger.info("presence_updated", status=sentence)
-            embed = success_embed(
+        await ctx.bot.change_presence(
+            status=discord.Status.idle,
+            activity=discord.Game(sentence),
+        )
+        logger.info("presence_updated", status=sentence)
+        await ctx.send(
+            embed=success_embed(
                 title="Status set",
                 description=f"**{sentence}** has been successfully set to bot.",
             )
-            await ctx.send(embed=embed)
-
-        except Exception as e:
-            logger.error("presence_update_failed", status=sentence, error=str(e))
-            embed = error_embed(
-                title="Error!",
-                description=f"**{sentence}** was unable to be set.",
-            )
-            await ctx.send(embed=embed)
+        )
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Owner(bot))

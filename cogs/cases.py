@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 from typing import TYPE_CHECKING
 
 import discord
@@ -11,10 +10,10 @@ from discord.ext import commands
 from core import checks
 from core.cards import NO_MENTIONS, modlog_case_card
 from core.context import GuildContext
-from core.embeds import error_embed, info_embed, success_embed
+from core.embeds import info_embed, success_embed
+from core.exceptions import UserFacingError
 from core.logger import get_logger
 from core.modules import ModuleCog
-from services.moderation import edit_case_reason
 from views.cases import CaseHistoryPaginationView
 
 if TYPE_CHECKING:
@@ -28,7 +27,7 @@ class Cases(ModuleCog, name="cases"):
 
     module_name = "cases"
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     @commands.hybrid_group(
@@ -38,7 +37,7 @@ class Cases(ModuleCog, name="cases"):
     @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def case_group(self, ctx: GuildContext):
+    async def case_group(self, ctx: GuildContext) -> None:
         """Manage and view individual moderation cases."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -54,24 +53,14 @@ class Cases(ModuleCog, name="cases"):
     @case_group.command(name="view", description="Look up details of a past moderation case")
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def case_view(self, ctx: GuildContext, case_id: int):
+    async def case_view(self, ctx: GuildContext, case_id: int) -> None:
         """Look up details of a past moderation case."""
         case = await self.bot.case_repo.get_case(ctx.guild.id, case_id)
         if not case:
-            await ctx.send(
-                embed=error_embed(description=f"Case #{case_id} was not found for this server.")
-            )
-            return
+            raise UserFacingError(f"Case #{case_id} was not found for this server.")
 
-        target: discord.Member | discord.User | None = ctx.guild.get_member(case.user_id)
-        if not target:
-            with contextlib.suppress(discord.HTTPException):
-                target = await self.bot.fetch_user(case.user_id)
-
-        mod: discord.Member | discord.User | None = ctx.guild.get_member(case.moderator_id)
-        if not mod:
-            with contextlib.suppress(discord.HTTPException):
-                mod = await self.bot.fetch_user(case.moderator_id)
+        target = await self.bot.modlog.resolve_user(ctx.guild, case.user_id)
+        mod = await self.bot.modlog.resolve_user(ctx.guild, case.moderator_id)
 
         await ctx.send(
             view=modlog_case_card(case, user=target, moderator=mod),
@@ -84,19 +73,16 @@ class Cases(ModuleCog, name="cases"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def case_edit(self, ctx: GuildContext, case_id: int, *, new_reason: str):
+    async def case_edit(self, ctx: GuildContext, case_id: int, *, new_reason: str) -> None:
         """Update the reason for a moderation case and edit its live audit log."""
-        success, message, _ = await edit_case_reason(ctx, case_id, new_reason=new_reason)
-        if success:
-            await ctx.send(
-                embed=success_embed(
-                    title="Case Updated",
-                    description=message,
-                    fields=[("New Reason", new_reason, False)],
-                )
+        await self.bot.modlog.edit_case_reason(ctx.guild, case_id, new_reason)
+        await ctx.send(
+            embed=success_embed(
+                title="Case Updated",
+                description=f"Case #{case_id} reason has been successfully updated.",
+                fields=[("New Reason", new_reason, False)],
             )
-        else:
-            await ctx.send(embed=error_embed(description=message))
+        )
 
     @commands.hybrid_group(
         name="cases",
@@ -106,7 +92,7 @@ class Cases(ModuleCog, name="cases"):
     @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def cases_group(self, ctx: GuildContext):
+    async def cases_group(self, ctx: GuildContext) -> None:
         """Search and view member moderation history."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -121,7 +107,7 @@ class Cases(ModuleCog, name="cases"):
     )
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def cases_user(self, ctx: GuildContext, member: discord.Member | discord.User):
+    async def cases_user(self, ctx: GuildContext, member: discord.Member | discord.User) -> None:
         """Shows warning, kick, and ban history for a specific member with pagination."""
         cases = await self.bot.case_repo.get_cases_for_user(ctx.guild.id, member.id)
         if not cases:
@@ -146,5 +132,5 @@ class Cases(ModuleCog, name="cases"):
             await ctx.send(embed=embed)
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Cases(bot))

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import discord
 
+from views.base import BaseView
 from views.utils import disable_items
 
 
-class ConfirmView(discord.ui.View):
+class ConfirmView(BaseView):
     """Interactive confirmation dialog with Confirm and Cancel action buttons."""
+
+    denied_message = "You cannot interact with another moderator's confirmation prompt."
 
     def __init__(
         self,
@@ -18,23 +21,12 @@ class ConfirmView(discord.ui.View):
         confirm_style: discord.ButtonStyle = discord.ButtonStyle.danger,
         timeout: float = 60.0,
     ) -> None:
-        super().__init__(timeout=timeout)
-        self.invoker_id = invoker_id
+        super().__init__(invoker_id=invoker_id, timeout=timeout)
         self.value: bool | None = None
 
         self.confirm_button.label = confirm_label
         self.confirm_button.style = confirm_style
         self.cancel_button.label = cancel_label
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Ensure only the command invoker can confirm or cancel the action."""
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You cannot interact with another moderator's confirmation prompt.",
-                ephemeral=True,
-            )
-            return False
-        return True
 
     @discord.ui.button(style=discord.ButtonStyle.danger, emoji="⚠️", row=0)
     async def confirm_button(
@@ -61,6 +53,6 @@ class ConfirmView(discord.ui.View):
         self.stop()
 
     async def on_timeout(self) -> None:
-        """Disable buttons upon interaction timeout."""
+        """Treat a timeout as a cancellation and disable the buttons."""
         self.value = False
-        disable_items(self)
+        await super().on_timeout()

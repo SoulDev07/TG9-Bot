@@ -4,22 +4,24 @@ from datetime import UTC, datetime, timedelta
 
 import discord.ext.test as dpytest
 import pytest
+from discord.ext import commands
 
+from core.exceptions import UserFacingError
 from tests.e2e.conftest import last_embed, say
 
 
 @pytest.mark.parametrize(
-    "command,title",
+    "command",
     [
-        ("remindme nonsense hello", "Invalid Duration"),
-        ("remindme 5s hello", "Duration Too Short"),
-        ("remindrepeat nonsense hello", "Invalid Interval"),
-        ("remindrepeat 30s hello", "Interval Too Short"),
+        "remindme nonsense message: hello",
+        "remindme 5s message: hello",
+        "remindrepeat nonsense message: hello",
+        "remindrepeat 30s message: hello",
     ],
 )
-async def test_reminder_input_validation(e2e_bot, admin, command, title):
-    await say(f"!{command}", admin)
-    assert last_embed().title == title
+async def test_reminder_input_validation(e2e_bot, admin, command):
+    with pytest.raises(commands.BadArgument):
+        await say(f"!{command}", admin)
     assert await e2e_bot.reminder_repo.get_user_reminders(admin.id) == []
 
 
@@ -31,10 +33,11 @@ async def test_reminders_list_empty_and_default_group(e2e_bot, admin):
 
 
 async def test_remindme_dm_destination(e2e_bot, admin):
-    await say("!remindme 10m dm=True ping me", admin)
+    await say("!remindme 10m message: ping me dm: true", admin)
     assert last_embed().title == "⏰ Reminder Set!"
     [record] = await e2e_bot.reminder_repo.get_user_reminders(admin.id)
-    assert record.message
+    assert record.message == "ping me"
+    assert record.channel_id is None
 
 
 async def test_reminder_cannot_be_deleted_by_other_member(e2e_bot, admin, guild):
@@ -45,8 +48,8 @@ async def test_reminder_cannot_be_deleted_by_other_member(e2e_bot, admin, guild)
         message="private",
         remind_at=datetime.now(UTC) + timedelta(hours=1),
     )
-    await say(f"!reminders delete {record.id}", guild.members[2])
-    assert last_embed().title == "Permission Denied"
+    with pytest.raises(UserFacingError, match="only delete reminders you created"):
+        await say(f"!reminders delete {record.id}", guild.members[2])
     assert await e2e_bot.reminder_repo.get_reminder(record.id) is not None
 
 
@@ -80,7 +83,7 @@ async def test_worker_delivers_due_reminders_to_channel(e2e_bot, admin, guild):
     assert await e2e_bot.reminder_repo.get_user_reminders(admin.id) == []
 
 
-async def test_worker_falls_back_to_dm_when_channel_is_gone(e2e_bot, admin, guild):
+async def test_recurring_broadcast_is_cancelled_when_its_channel_is_gone(e2e_bot, admin, guild):
     record = await e2e_bot.reminder_repo.create_reminder(
         user_id=admin.id,
         guild_id=guild.id,
@@ -90,10 +93,21 @@ async def test_worker_falls_back_to_dm_when_channel_is_gone(e2e_bot, admin, guil
         repeat_interval_seconds=3600,
     )
     cog = e2e_bot.get_cog("reminders")
-    now = datetime.now(UTC)
-    await cog._deliver_reminder(record, now)
-    rescheduled = await e2e_bot.reminder_repo.get_reminder(record.id)
-    assert rescheduled is not None and rescheduled.remind_at > now
+    await cog._deliver_reminder(record, datetime.now(UTC))
+    assert await e2e_bot.reminder_repo.get_reminder(record.id) is None
+
+
+async def test_one_off_reminder_falls_back_to_dm_when_channel_is_gone(e2e_bot, admin, guild):
+    record = await e2e_bot.reminder_repo.create_reminder(
+        user_id=admin.id,
+        guild_id=guild.id,
+        channel_id=999,
+        message="fallback",
+        remind_at=datetime.now(UTC) - timedelta(seconds=5),
+    )
+    cog = e2e_bot.get_cog("reminders")
+    await cog._deliver_reminder(record, datetime.now(UTC))
+    assert await e2e_bot.reminder_repo.get_reminder(record.id) is None
 
 
 async def test_welcome_channel_can_be_cleared(e2e_bot, admin, guild):
@@ -115,7 +129,8 @@ async def test_welcome_message_view_reset_and_length_limit(e2e_bot, admin, guild
     await say("!welcome message reset", admin)
     assert (await e2e_bot.guild_repo.get(guild.id)).welcome_message is None
 
-    await say(f"!welcome message {'x' * 1500}", admin)
+    with pytest.raises(UserFacingError, match="limited to"):
+        await say(f"!welcome message {'x' * 1500}", admin)
     assert (await e2e_bot.guild_repo.get(guild.id)).welcome_message is None
 
 

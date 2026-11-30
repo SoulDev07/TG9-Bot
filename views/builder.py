@@ -8,6 +8,7 @@ from typing import Any
 import discord
 
 from core.embeds import error_embed, success_embed
+from views.base import BaseView
 
 
 def parse_color(color_str: str | None) -> int:
@@ -172,8 +173,10 @@ class EmbedMediaModal(discord.ui.Modal, title="Images & Footer"):
         await self.builder_view.refresh_preview(interaction)
 
 
-class EmbedBuilderView(discord.ui.View):
+class EmbedBuilderView(BaseView):
     """Interactive embed builder view with live preview controls and channel dispatch."""
+
+    denied_message = "You cannot interact with another user's embed builder."
 
     def __init__(
         self,
@@ -181,10 +184,8 @@ class EmbedBuilderView(discord.ui.View):
         existing_embed: discord.Embed | None = None,
         target_message: discord.Message | None = None,
     ) -> None:
-        super().__init__(timeout=600.0)
-        self.invoker_id = invoker_id
+        super().__init__(invoker_id=invoker_id, timeout=600.0)
         self.target_message = target_message
-        self.message: discord.Message | None = None
 
         if existing_embed:
             self.current_embed = existing_embed.copy()
@@ -198,16 +199,6 @@ class EmbedBuilderView(discord.ui.View):
         if self.target_message:
             self.send_here_button.label = "Save Changes"
             self.send_here_button.style = discord.ButtonStyle.success
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Verify only the invoker interacts with the builder."""
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You cannot interact with another user's embed builder.",
-                ephemeral=True,
-            )
-            return False
-        return True
 
     async def refresh_preview(self, interaction: discord.Interaction) -> None:
         """Edit the builder message to reflect current embed modifications."""

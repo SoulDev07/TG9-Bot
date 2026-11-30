@@ -12,7 +12,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "python-dotenv>=1.2.4",
     "structlog>=26.1.0",
-    "sentry-sdk[aiohttp]>=2.75.0",
+    "sentry-sdk[aiohttp]>=3.0.1",
     "humanize>=4.17.0",
     "aiocache>=0.12.3",
     "colorama>=0.4.6",
@@ -62,8 +62,9 @@ indent-style = "space"
 
 [tool.mypy]
 python_version = "3.12"
+strict = true
+disallow_any_generics = false
 warn_unused_configs = true
-check_untyped_defs = true
 ignore_missing_imports = true
 
 # discord.py types the hybrid/app command decorators with generics mypy cannot solve when the

@@ -22,6 +22,7 @@ from core.db import (
     DatabaseManager,
     GuildRepository,
     ReminderRepository,
+    StatusRepository,
     TempBanRepository,
     WarningRepository,
 )
@@ -31,6 +32,8 @@ from core.mentions import SAFE_MENTIONS
 from core.prefix import dynamic_prefix_resolver
 from core.tree import BotCommandTree
 from core.version import VERSION
+from services.moderation import ModerationService
+from services.modlog import ModlogService
 
 if TYPE_CHECKING:
     from discord import app_commands
@@ -71,6 +74,10 @@ class Tg9Bot(commands.Bot):
         self.tempban_repo = TempBanRepository(self.db)
         self.warning_repo = WarningRepository(self.db)
         self.reminder_repo = ReminderRepository(self.db)
+        self.status_repo = StatusRepository(self.db)
+
+        self.modlog = ModlogService(self)
+        self.moderation = ModerationService(self)
 
     async def load_cogs(self) -> None:
         """Load all extension modules from the cogs directory."""
@@ -93,7 +100,7 @@ class Tg9Bot(commands.Bot):
     @tasks.loop(minutes=60.0)
     async def status_task(self) -> None:
         """Rotate the bot presence based on configured statuses."""
-        statuses = self.config.statuses
+        statuses = await self.status_repo.get_all()
         if statuses:
             status = random.choice(statuses)
             await self.change_presence(
@@ -116,6 +123,7 @@ class Tg9Bot(commands.Bot):
         )
 
         await self.db.initialize()
+        await self.status_repo.seed(self.config.statuses)
         await self.blacklist_repo.warm_cache()
         await self.load_cogs()
 
@@ -200,7 +208,7 @@ class Tg9Bot(commands.Bot):
             user_id=interaction.user.id,
         )
 
-    async def on_command_error(self, ctx: Context, error: commands.CommandError) -> None:  # type: ignore[override]
+    async def on_command_error(self, ctx: Context, error: commands.CommandError) -> None:
         """Centralized error handling for prefix and hybrid commands."""
         await handle_command_error(ctx, error)
 

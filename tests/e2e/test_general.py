@@ -4,6 +4,7 @@ import discord.ext.test as dpytest
 import pytest
 from discord.ext import commands
 
+from core.exceptions import UserFacingError
 from tests.e2e.conftest import last_embed, say
 
 
@@ -56,10 +57,12 @@ async def test_support_server_sends_dm_with_link(e2e_bot, admin):
 
 async def test_prefix_change_denied_without_permission(e2e_bot, guild):
     dpytest.backend.update_role(guild.default_role, permissions=0)
-    await say("!prefix ?", guild.members[2])
-    assert last_embed().title == "Permission Denied"
+    with pytest.raises(UserFacingError) as raised:
+        await say("!prefix ?", guild.members[2])
+    assert raised.value.title == "Permission Denied"
 
 
 async def test_prefix_length_is_validated(e2e_bot, admin):
-    await say("!prefix " + "x" * 11, admin)
-    assert last_embed().title == "Invalid Prefix"
+    with pytest.raises(UserFacingError) as raised:
+        await say("!prefix " + "x" * 11, admin)
+    assert raised.value.title == "Invalid Prefix"

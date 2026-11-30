@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 from typing import TYPE_CHECKING
 
 import discord
 
+from core.db.models import RoleType
 from core.embeds import make_embed, success_embed
+from views.base import BaseView
 from views.utils import disable_items
 
 if TYPE_CHECKING:
@@ -15,8 +16,10 @@ if TYPE_CHECKING:
     from core.db.models import GuildSettings
 
 
-class SetupWizardView(discord.ui.View):
+class SetupWizardView(BaseView):
     """Interactive onboarding wizard configuring channels and roles with live preview."""
+
+    denied_message = "You cannot interact with another administrator's setup wizard."
 
     def __init__(
         self,
@@ -27,16 +30,14 @@ class SetupWizardView(discord.ui.View):
         initial_admin_roles: set[int],
         initial_mod_roles: set[int],
     ) -> None:
-        super().__init__(timeout=300.0)
+        super().__init__(invoker_id=invoker_id, timeout=300.0)
         self.bot = bot
         self.guild = guild
-        self.invoker_id = invoker_id
 
         self.selected_modlog_id: int | None = initial_settings.modlog_channel_id
         self.selected_welcome_id: int | None = initial_settings.welcome_channel_id
         self.selected_admin_role_id: int | None = next(iter(initial_admin_roles), None)
         self.selected_mod_role_id: int | None = next(iter(initial_mod_roles), None)
-        self.message: discord.Message | None = None
 
     def build_embed(self) -> discord.Embed:
         """Construct the live preview embed reflecting current draft selections."""
@@ -74,16 +75,6 @@ class SetupWizardView(discord.ui.View):
             ],
             footer="Tg9 Setup Wizard • Changes will not apply until you click Save & Apply",
         )
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Ensure only the command invoker can interact with this setup session."""
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You cannot interact with another administrator's setup wizard.",
-                ephemeral=True,
-            )
-            return False
-        return True
 
     @discord.ui.select(
         cls=discord.ui.ChannelSelect,
@@ -172,10 +163,12 @@ class SetupWizardView(discord.ui.View):
             await self.bot.guild_repo.set_welcome_channel(guild_id, self.selected_welcome_id)
 
         if self.selected_admin_role_id is not None:
-            await self.bot.guild_repo.add_role(guild_id, self.selected_admin_role_id, "admin")
+            await self.bot.guild_repo.add_role(
+                guild_id, self.selected_admin_role_id, RoleType.ADMIN
+            )
 
         if self.selected_mod_role_id is not None:
-            await self.bot.guild_repo.add_role(guild_id, self.selected_mod_role_id, "mod")
+            await self.bot.guild_repo.add_role(guild_id, self.selected_mod_role_id, RoleType.MOD)
 
         disable_items(self)
 
@@ -205,10 +198,3 @@ class SetupWizardView(discord.ui.View):
         )
         await interaction.response.edit_message(embed=cancel_embed, view=self)
         self.stop()
-
-    async def on_timeout(self) -> None:
-        """Disable all wizard selectors when timeout expires."""
-        disable_items(self)
-        if self.message:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=self)

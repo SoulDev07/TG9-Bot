@@ -103,35 +103,35 @@ class TestHierarchy:
     def test_higher_role_may_moderate_lower(self, bot, guild) -> None:
         ctx = self._ctx(bot, guild, 50)
         target = guild.add_member(make_member(41, position=10))
-        validate_hierarchy(ctx, target)
+        validate_hierarchy(ctx.bot, ctx.guild, ctx.author, target)
 
     @pytest.mark.parametrize("target_position", [50, 60])
     def test_equal_or_higher_target_is_refused(self, bot, guild, target_position) -> None:
         ctx = self._ctx(bot, guild, 50)
         target = guild.add_member(make_member(41, position=target_position))
         with pytest.raises(HierarchyError, match="Your highest role"):
-            validate_hierarchy(ctx, target)
+            validate_hierarchy(ctx.bot, ctx.guild, ctx.author, target)
 
     def test_target_above_the_bot_is_refused(self, bot, guild) -> None:
         guild.owner_id = 999
         ctx = self._ctx(bot, guild, 200)
         target = guild.add_member(make_member(41, position=100))
         with pytest.raises(HierarchyError, match="My highest role"):
-            validate_hierarchy(ctx, target)
+            validate_hierarchy(ctx.bot, ctx.guild, ctx.author, target)
 
     def test_server_owner_and_self_and_bot_are_protected(self, bot, guild) -> None:
         ctx = self._ctx(bot, guild, 50)
         owner = guild.add_member(make_member(GUILD_OWNER_ID, position=1))
         with pytest.raises(HierarchyError, match="server owner"):
-            validate_hierarchy(ctx, owner)
+            validate_hierarchy(ctx.bot, ctx.guild, ctx.author, owner)
         with pytest.raises(HierarchyError, match="yourself"):
-            validate_hierarchy(ctx, ctx.author)
+            validate_hierarchy(ctx.bot, ctx.guild, ctx.author, ctx.author)
         with pytest.raises(HierarchyError, match="myself"):
-            validate_hierarchy(ctx, guild.me)
+            validate_hierarchy(ctx.bot, ctx.guild, ctx.author, guild.me)
         assert guild.me.id == BOT_ID
 
     def test_guild_owner_may_moderate_regardless_of_rank(self, bot, guild) -> None:
         owner = guild.add_member(make_member(GUILD_OWNER_ID, position=1))
         ctx = SimpleNamespace(bot=bot, guild=guild, author=owner)
         target = guild.add_member(make_member(41, position=90))
-        validate_hierarchy(ctx, target)
+        validate_hierarchy(ctx.bot, ctx.guild, ctx.author, target)

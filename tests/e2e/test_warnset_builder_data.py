@@ -3,7 +3,9 @@ from __future__ import annotations
 import discord
 import discord.ext.test as dpytest
 import pytest
+from discord.ext import commands
 
+from core.exceptions import UserFacingError
 from tests.e2e.conftest import last_embed, last_message, say
 
 
@@ -23,8 +25,8 @@ async def test_warnset_decay_zero_means_permanent(e2e_bot, admin, guild):
 
 
 async def test_warnset_decay_rejects_negative(e2e_bot, admin, guild):
-    await say("!warnset decay -3", admin)
-    assert "negative" in last_embed().description
+    with pytest.raises(commands.RangeError):
+        await say("!warnset decay -3", admin)
     assert (await e2e_bot.warning_repo.get_settings(guild.id)).decay_days == 30
 
 
@@ -36,10 +38,10 @@ async def test_action_group_defaults_to_listing(e2e_bot, admin):
 
 
 async def test_action_set_validates_points_and_duration(e2e_bot, admin, guild):
-    await say("!warnset action set 0 kick", admin)
-    assert "at least 1" in last_embed().description
-    await say("!warnset action set 4 timeout soon", admin)
-    assert "Invalid duration" in last_embed().description
+    with pytest.raises(commands.RangeError):
+        await say("!warnset action set 0 kick", admin)
+    with pytest.raises(commands.BadArgument, match="Could not read"):
+        await say("!warnset action set 4 timeout soon", admin)
     assert 4 not in {a.points for a in await e2e_bot.warning_repo.get_actions(guild.id)}
 
 
@@ -78,18 +80,18 @@ async def test_edit_group_overview(e2e_bot, admin):
 
 async def test_edit_message_changes_bot_message(e2e_bot, admin, guild):
     sent = await guild.text_channels[0].send("original")
-    await say(f"!edit message {sent.id} updated text", admin)
+    await say(f"!edit message {sent.id} content: updated text", admin)
     assert last_embed().title == "Message Edited"
     assert (await guild.text_channels[0].fetch_message(sent.id)).content == "updated text"
 
 
 async def test_edit_message_refuses_foreign_and_missing_messages(e2e_bot, admin, guild):
     foreign = await dpytest.message("not mine", member=guild.members[2])
-    await say(f"!edit message {foreign.id} hijack", admin)
-    assert "only edit messages sent by me" in last_embed().description
+    with pytest.raises(UserFacingError, match="only edit messages sent by me"):
+        await say(f"!edit message {foreign.id} content: hijack", admin)
 
-    await say("!edit message 424242 whatever", admin)
-    assert "was not found" in last_embed().description
+    with pytest.raises(UserFacingError, match="was not found"):
+        await say("!edit message 424242 content: whatever", admin)
 
 
 async def test_edit_embed_opens_builder_for_bot_embed(e2e_bot, admin, guild):
@@ -102,14 +104,14 @@ async def test_edit_embed_opens_builder_for_bot_embed(e2e_bot, admin, guild):
 
 async def test_edit_embed_rejects_messages_without_embeds(e2e_bot, admin, guild):
     sent = await guild.text_channels[0].send("plain")
-    await say(f"!edit embed {sent.id}", admin)
-    assert "does not contain any embeds" in last_embed().description
+    with pytest.raises(UserFacingError, match="does not contain any embeds"):
+        await say(f"!edit embed {sent.id}", admin)
 
 
 async def test_edit_embed_refuses_foreign_messages(e2e_bot, admin, guild):
     foreign = await dpytest.message("not mine", member=guild.members[2])
-    await say(f"!edit embed {foreign.id}", admin)
-    assert "only edit embeds sent by me" in last_embed().description
+    with pytest.raises(UserFacingError, match="only edit messages sent by me"):
+        await say(f"!edit embed {foreign.id}", admin)
 
 
 @pytest.fixture

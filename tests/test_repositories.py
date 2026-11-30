@@ -214,9 +214,16 @@ async def test_warning_repository_flow(db: DatabaseManager) -> None:
     assert len(active_warnings) == 1
     assert active_warnings[0].id == active_warning.id
 
-    deleted = await repo.delete_warning(guild_id, active_warning.id)
-    assert deleted is True
+    pardoned = await repo.pardon_warning(guild_id, active_warning.id, mod_id)
+    assert pardoned is not None
+    assert pardoned.is_pardoned
+    assert pardoned.pardoned_by == mod_id
     assert await repo.get_active_points(guild_id, user_id, now=now) == 0
+    # A pardoned warning stays on record, but only once and never when it does not exist.
+    assert await repo.pardon_warning(guild_id, active_warning.id, mod_id) is None
+    assert await repo.pardon_warning(guild_id, 424242, mod_id) is None
+    assert len(await repo.get_warnings(guild_id, user_id)) == 2
+    assert await repo.get_warnings(guild_id, user_id, active_only=True, now=now) == []
 
 
 @pytest.mark.asyncio

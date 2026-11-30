@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import contextlib
 from typing import TYPE_CHECKING
 
 import discord
 
 from core.embeds import EmbedColor, make_embed
-from views.utils import disable_items
+from views.base import BaseView
 
 if TYPE_CHECKING:
     from bot import Tg9Bot
@@ -20,7 +19,7 @@ CATEGORIES = {
             "**Infraction Management:**\n"
             "• `/warn <member> [points] [reason]`: Issue points-weighted warning\n"
             "• `/warnings user <member>`: Paginated infraction history and active points\n"
-            "• `/warnings delete <id>`: Pardon or delete a warning record\n"
+            "• `/warnings pardon <id>`: Pardon a warning (kept on record, logged as a case)\n"
             "• `/warnset decay <days>`: Configure points decay interval\n"
             "• `/warnset action list|set|delete`: Automated escalation thresholds\n"
             "• `/warnset reason list|set|delete`: Presets and point weights\n\n"
@@ -30,18 +29,19 @@ CATEGORIES = {
             "• `/kick <member> [reason]`: Kick member with audit log\n"
             "• `/ban <member> [reason]`: Permanent guild ban\n"
             "• `/tempban <member> <duration> [reason]`: Scheduled temporary ban\n"
-            "• `/softban <member> [reason]`: Ban and immediately unban to clear chat\n"
+            "• `/softban <member> [days] [reason]`: Ban and immediately unban to clear chat\n"
             "• `/hackban <user_id> [reason]`: Pre-ban a user before they join\n"
             "• `/unban <user_id> [--reinvite]`: Revoke ban with optional DM invite\n"
             "• `/massban <user_ids...>`: Bulk ban multiple IDs with confirmation\n"
             "• `/slowmode [duration] [channel]`: Inspect or set channel slowmode\n"
-            "• `/announce <channel> <message>`: Broadcast styled announcement\n\n"
+            "• `/announce <channel> <message> [title] [ping] [role] [as_embed]`: Broadcast styled "
+            "announcement (prefix: `!announce #chan message: Hi title: News`)\n\n"
             "**Role Management:**\n"
             "• `/selfroles`: Open the interactive self-role picker\n"
             "• `/selfrole add|remove|list|post`: Configure self-assignable roles\n\n"
             "**Interactive Tools & Editor:**\n"
             "• `/builder`: Modal-based interactive embed builder with live preview\n"
-            "• `/edit message <message_id> <text>`: Edit bot-authored messages\n"
+            "• `/edit message <message_id> <content> [channel]`: Edit bot-authored messages\n"
             "• `/edit embed <message_id>`: Live-edit bot-authored embeds in a modal\n\n"
             "**Cleanup Suite:**\n"
             "• `/purge [amount]`: Bulk delete recent messages\n"
@@ -66,9 +66,10 @@ CATEGORIES = {
             "• `/serverinfo`: View server metrics, channels, roles, and boost tier\n"
             "• `/avatar [user]`: View full resolution avatar with direct link\n"
             "• `/server`: Direct invite link to support server\n"
-            "• `/remindme <duration> <note>`: Set scheduled personal reminder or timer\n"
+            "• `/remindme <duration> <message> [dm]`: Set a personal reminder or timer "
+            "(prefix: `!remindme 10m message: stretch`)\n"
             "• `/reminders list | delete`: Manage active reminders and timers\n"
-            "• `/remindrepeat <interval> <text>`: Schedule repeating server broadcasts\n"
+            "• `/remindrepeat <interval> <message> [channel]`: Schedule repeating broadcasts\n"
             "• `/poll <question> [answers] [hours] [multiple]`: Create a Discord poll"
         ),
     },
@@ -175,25 +176,15 @@ class HelpCategorySelect(discord.ui.Select["HelpMenuView"]):
         await interaction.response.edit_message(embed=embed, view=self.view)
 
 
-class HelpMenuView(discord.ui.View):
+class HelpMenuView(BaseView):
     """Interactive help menu with category selection dropdown."""
 
-    def __init__(self, bot: Tg9Bot, invoker_id: int, timeout: float = 180.0) -> None:
-        super().__init__(timeout=timeout)
-        self.bot = bot
-        self.invoker_id = invoker_id
-        self.message: discord.Message | None = None
-        self.add_item(HelpCategorySelect())
+    denied_message = "You cannot interact with another user's help menu. Run `/help` yourself!"
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Enforce that only the help command invoker can use the dropdown."""
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You cannot interact with another user's help menu. Run `/help` yourself!",
-                ephemeral=True,
-            )
-            return False
-        return True
+    def __init__(self, bot: Tg9Bot, invoker_id: int, timeout: float = 180.0) -> None:
+        super().__init__(invoker_id=invoker_id, timeout=timeout)
+        self.bot = bot
+        self.add_item(HelpCategorySelect())
 
     def build_home_embed(self) -> discord.Embed:
         """Construct the default home overview embed."""
@@ -220,10 +211,3 @@ class HelpMenuView(discord.ui.View):
             author_icon=bot_avatar,
             footer="Tg9 Bot • Python 3.12+ • discord.py 2.x",
         )
-
-    async def on_timeout(self) -> None:
-        """Disable dropdown when help menu times out."""
-        disable_items(self)
-        if self.message:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=self)

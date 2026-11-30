@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import contextlib
 import math
 
 import discord
 
+from views.base import BaseView
 
-class BasePaginationView[T](discord.ui.View):
+
+class BasePaginationView[T](BaseView):
     """Generic interactive pagination view for sequences of items."""
+
+    denied_message = "You are not authorized to use these pagination buttons."
 
     def __init__(
         self,
@@ -18,12 +21,10 @@ class BasePaginationView[T](discord.ui.View):
         page_size: int = 5,
         timeout: float = 180.0,
     ) -> None:
-        super().__init__(timeout=timeout)
+        super().__init__(invoker_id=invoker_id, timeout=timeout)
         self.items = items
-        self.invoker_id = invoker_id
         self.page_size = page_size
         self.current_page = 0
-        self.message: discord.Message | None = None
         self.total_pages = max(1, math.ceil(len(items) / page_size))
         self._update_buttons()
 
@@ -41,16 +42,6 @@ class BasePaginationView[T](discord.ui.View):
     def build_embed(self) -> discord.Embed:
         """Construct the embed for the active page. Must be overridden by subclasses."""
         raise NotImplementedError("Subclasses must implement build_embed")
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Enforce that only the command invoker can click pagination controls."""
-        if interaction.user.id != self.invoker_id:
-            await interaction.response.send_message(
-                "You are not authorized to use these pagination buttons.",
-                ephemeral=True,
-            )
-            return False
-        return True
 
     @discord.ui.button(label="◀ Previous", style=discord.ButtonStyle.secondary, row=0)
     async def prev_button(
@@ -87,11 +78,3 @@ class BasePaginationView[T](discord.ui.View):
         self.current_page = min(self.total_pages - 1, self.current_page + 1)
         self._update_buttons()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-    async def on_timeout(self) -> None:
-        """Disable buttons upon timeout expiration."""
-        self.prev_button.disabled = True
-        self.next_button.disabled = True
-        if self.message:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=self)

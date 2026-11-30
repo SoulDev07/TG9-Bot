@@ -50,6 +50,8 @@ def _format_perms(perms: list[str]) -> str:
 def expected_error_embed(error: BaseException) -> discord.Embed | None:
     """Return a user-facing embed for anticipated errors, or None for genuine bugs."""
     match error:
+        case exceptions.UserFacingError() as err:
+            return error_embed(title=err.title, description=err.user_message)
         case exceptions.HierarchyError():
             return error_embed(title="Hierarchy Violation", description=str(error))
         case exceptions.MissingRoleOrPermission():
@@ -194,9 +196,12 @@ async def handle_command_error(ctx: commands.Context[Any], error: Exception) -> 
 
 async def handle_app_command_error(
     interaction: discord.Interaction,
-    error: app_commands.AppCommandError,
+    error: BaseException,
 ) -> None:
-    """Respond to a failed slash command or context menu; always acknowledges the interaction."""
+    """Respond to a failed slash command, context menu or view callback.
+
+    Always acknowledges the interaction so the user never sees "This interaction failed".
+    """
     actual = unwrap_error(error)
 
     embed = expected_error_embed(actual)
@@ -249,7 +254,7 @@ def init_sentry(
     def before_send(event: Any, _hint: Any) -> Any:
         return scrub(event, active_secrets)
 
-    sentry_sdk.init(
+    sentry_sdk.init(  # type: ignore[call-arg]
         dsn=dsn,
         release=release,
         environment=environment,

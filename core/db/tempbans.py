@@ -39,7 +39,6 @@ class TempBanRepository(BaseRepository):
                 """,
                 (guild_id, user_id, unban_iso, reason),
             )
-            await conn.commit()
 
     async def remove_tempban(self, guild_id: int, user_id: int) -> bool:
         """Remove a temporary ban record upon manual or automated unban."""
@@ -51,7 +50,6 @@ class TempBanRepository(BaseRepository):
                 """,
                 (guild_id, user_id),
             )
-            await conn.commit()
             return cursor.rowcount > 0
 
     async def get_tempban(self, guild_id: int, user_id: int) -> datetime | None:

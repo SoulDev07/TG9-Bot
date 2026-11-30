@@ -42,13 +42,16 @@ class WarningHistoryPaginationView(BasePaginationView["WarningRecord"]):
         entries = []
         for w in page_warnings:
             created_ts = int(w.created_at.timestamp())
-            status = "🔴 Expired" if w.is_expired else "🟢 Active"
             case_info = f"Case #{w.case_number} | " if w.case_number else ""
-            expires_info = (
-                f"Expires: <t:{int(w.expires_at.timestamp())}:R>"
-                if w.expires_at and not w.is_expired
-                else f"Status: {status}"
-            )
+            if w.is_pardoned and w.pardoned_at is not None:
+                expires_info = (
+                    f"Status: ⚪ Pardoned by <@{w.pardoned_by}> "
+                    f"<t:{int(w.pardoned_at.timestamp())}:R>"
+                )
+            elif w.expires_at and not w.is_expired:
+                expires_info = f"Expires: <t:{int(w.expires_at.timestamp())}:R>"
+            else:
+                expires_info = f"Status: {'🔴 Expired' if w.is_expired else '🟢 Active'}"
             pts_label = f"+{w.points} pt{'s' if w.points != 1 else ''}"
             entries.append(
                 f"**Warning ID #{w.id}** ({case_info}{pts_label}) • <t:{created_ts}:R>\n"

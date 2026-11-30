@@ -37,3 +37,16 @@ jobs:
 
       - name: Tests with coverage
         run: uv run pytest --cov --cov-report=term-missing
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Audit locked dependencies for known vulnerabilities
+        run: |
+          uv export --frozen --no-hashes --no-emit-project -o requirements-audit.txt
+          uvx pip-audit --requirement requirements-audit.txt --no-deps --disable-pip

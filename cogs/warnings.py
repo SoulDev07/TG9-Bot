@@ -11,11 +11,11 @@ from discord.ext import commands
 
 from core import checks
 from core.context import GuildContext, bot_from
-from core.embeds import error_embed, info_embed, success_embed
+from core.converters import TimeoutDurationConverter
+from core.embeds import info_embed, success_embed
+from core.exceptions import UserFacingError
 from core.logger import get_logger
 from core.modules import ModuleCog
-from core.time import parse_duration
-from services.moderation import warn_member
 from views.warnings import WarningHistoryPaginationView
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ class Warnings(ModuleCog, name="warnings"):
 
     module_name = "warnings"
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     @commands.hybrid_command(
@@ -72,9 +72,11 @@ class Warnings(ModuleCog, name="warnings"):
         points: int | None = None,
         *,
         reason: str = "Not specified",
-    ):
+    ) -> None:
         """Warns a member with points, applying automated threshold escalations."""
-        result = await warn_member(ctx, member, reason=reason, points=points)
+        result = await self.bot.moderation.warn(
+            ctx.guild, ctx.author, member, reason=reason, points=points
+        )
         warning_record = result.warning
 
         fields = [
@@ -124,7 +126,7 @@ class Warnings(ModuleCog, name="warnings"):
     @discord.app_commands.default_permissions(manage_messages=True)
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def warnings(self, ctx: GuildContext):
+    async def warnings(self, ctx: GuildContext) -> None:
         """Inspect and manage member warnings and point totals."""
         if ctx.invoked_subcommand is None:
             embed = info_embed(
@@ -132,7 +134,7 @@ class Warnings(ModuleCog, name="warnings"):
                 description=(
                     "Subcommands available:\n"
                     "• `/warnings user <member>`: View all warning infractions for a member\n"
-                    "• `/warnings delete <warning_id>`: Pardon or delete a warning record"
+                    "• `/warnings pardon <warning_id>`: Pardon a warning (kept on record)"
                 ),
             )
             await ctx.send(embed=embed)
@@ -144,7 +146,7 @@ class Warnings(ModuleCog, name="warnings"):
     @discord.app_commands.describe(member="The member whose warnings to inspect")
     @commands.guild_only()
     @checks.mod_or_permissions()
-    async def warnings_user(self, ctx: GuildContext, member: discord.Member):
+    async def warnings_user(self, ctx: GuildContext, member: discord.Member) -> None:
         """View active and expired warning infractions for a member with pagination."""
         user_warnings = await self.bot.warning_repo.get_warnings(ctx.guild.id, member.id)
         if not user_warnings:
@@ -171,27 +173,25 @@ class Warnings(ModuleCog, name="warnings"):
             await ctx.send(embed=embed)
 
     @warnings.command(
-        name="delete",
-        description="Pardon or remove a specific warning record by ID",
+        name="pardon",
+        aliases=["delete"],
+        description="Pardon a warning: it stays on record but stops counting towards points",
     )
     @discord.app_commands.describe(warning_id="The numeric ID of the warning to pardon")
     @commands.guild_only()
     @checks.admin_or_permissions(manage_guild=True)
-    async def warnings_delete(self, ctx: GuildContext, warning_id: int):
-        """Pardon or remove a specific warning record by ID."""
-        deleted = await self.bot.warning_repo.delete_warning(ctx.guild.id, warning_id)
-        if not deleted:
-            await ctx.send(
-                embed=error_embed(
-                    description=f"Warning ID `#{warning_id}` was not found for this server."
-                )
-            )
-            return
-
+    async def warnings_pardon(self, ctx: GuildContext, warning_id: int) -> None:
+        """Pardon a warning; the pardon is logged as its own case."""
+        warning, case = await self.bot.moderation.pardon_warning(ctx.guild, ctx.author, warning_id)
         await ctx.send(
             embed=success_embed(
-                title="Warning Removed",
-                description=f"Successfully removed warning `#{warning_id}`.",
+                title="Warning Pardoned",
+                description=(
+                    f"Warning `#{warning.id}` (-{warning.points} pt"
+                    f"{'s' if warning.points != 1 else ''}) was pardoned by **{ctx.author}**. "
+                    f"(Case #{case.case_number})"
+                ),
+                fields=[("Original Reason", warning.reason, False)],
             )
         )
 
@@ -202,7 +202,7 @@ class Warnings(ModuleCog, name="warnings"):
     @discord.app_commands.default_permissions(administrator=True)
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def warnset(self, ctx: GuildContext):
+    async def warnset(self, ctx: GuildContext) -> None:
         """Configure warning rules, reasons, and automated action thresholds."""
         if ctx.invoked_subcommand is None:
             settings = await self.bot.warning_repo.get_settings(ctx.guild.id)
@@ -234,12 +234,8 @@ class Warnings(ModuleCog, name="warnings"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def warnset_decay(self, ctx: GuildContext, days: int):
+    async def warnset_decay(self, ctx: GuildContext, days: commands.Range[int, 0, 3650]) -> None:
         """Configure warning points decay period in days."""
-        if days < 0:
-            await ctx.send(embed=error_embed(description="Decay days cannot be negative."))
-            return
-
         await self.bot.warning_repo.set_decay(ctx.guild.id, days)
         decay_desc = (
             f"Warning points will now expire after **{days} days**."
@@ -257,7 +253,7 @@ class Warnings(ModuleCog, name="warnings"):
         name="action",
         description="Manage automated escalation action thresholds",
     )
-    async def warnset_action(self, ctx: GuildContext):
+    async def warnset_action(self, ctx: GuildContext) -> None:
         """Manage automated escalation action thresholds."""
         if ctx.invoked_subcommand is None:
             await self.warnset_action_list.callback(self, ctx)
@@ -268,7 +264,7 @@ class Warnings(ModuleCog, name="warnings"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def warnset_action_list(self, ctx: GuildContext):
+    async def warnset_action_list(self, ctx: GuildContext) -> None:
         """List all configured escalation action thresholds."""
         actions = await self.bot.warning_repo.get_actions(ctx.guild.id)
         entries = []
@@ -299,29 +295,15 @@ class Warnings(ModuleCog, name="warnings"):
     async def warnset_action_set(
         self,
         ctx: GuildContext,
-        points: int,
+        points: commands.Range[int, 1],
         action: Literal["timeout", "kick", "ban", "softban"],
         duration: str | None = None,
-    ):
+    ) -> None:
         """Configure an automated escalation action at a point threshold."""
-        if points < 1:
-            await ctx.send(embed=error_embed(description="Point threshold must be at least 1."))
-            return
-
         duration_seconds: int | None = None
         if action == "timeout":
             if duration:
-                parsed = parse_duration(duration)
-                if not parsed:
-                    await ctx.send(
-                        embed=error_embed(
-                            description=(
-                                f"Invalid duration format: `{duration}`. "
-                                "Examples: `30m`, `1h`, `1d`."
-                            )
-                        )
-                    )
-                    return
+                parsed = await TimeoutDurationConverter().convert(ctx, duration)
                 duration_seconds = int(parsed.total_seconds())
             else:
                 duration_seconds = 3600
@@ -354,16 +336,11 @@ class Warnings(ModuleCog, name="warnings"):
     @discord.app_commands.describe(points="Point threshold to remove")
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def warnset_action_delete(self, ctx: GuildContext, points: int):
+    async def warnset_action_delete(self, ctx: GuildContext, points: int) -> None:
         """Remove an escalation action threshold by point value."""
         deleted = await self.bot.warning_repo.delete_action(ctx.guild.id, points)
         if not deleted:
-            await ctx.send(
-                embed=error_embed(
-                    description=f"No action threshold found configured at `{points}` points."
-                )
-            )
-            return
+            raise UserFacingError(f"No action threshold found configured at `{points}` points.")
 
         await ctx.send(
             embed=success_embed(
@@ -376,7 +353,7 @@ class Warnings(ModuleCog, name="warnings"):
         name="reason",
         description="Manage preset warning reasons and point weights",
     )
-    async def warnset_reason(self, ctx: GuildContext):
+    async def warnset_reason(self, ctx: GuildContext) -> None:
         """Manage preset warning reasons and point weights."""
         if ctx.invoked_subcommand is None:
             await self.warnset_reason_list.callback(self, ctx)
@@ -387,7 +364,7 @@ class Warnings(ModuleCog, name="warnings"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def warnset_reason_list(self, ctx: GuildContext):
+    async def warnset_reason_list(self, ctx: GuildContext) -> None:
         """List all configured warning reasons and their point values."""
         reasons = await self.bot.warning_repo.get_reasons(ctx.guild.id)
         entries = []
@@ -418,15 +395,11 @@ class Warnings(ModuleCog, name="warnings"):
         self,
         ctx: GuildContext,
         name: str,
-        points: int,
+        points: commands.Range[int, 1],
         *,
         description: str | None = None,
-    ):
+    ) -> None:
         """Create or update a preset warning reason with assigned point value."""
-        if points < 1:
-            await ctx.send(embed=error_embed(description="Points must be at least 1."))
-            return
-
         await self.bot.warning_repo.set_reason(
             ctx.guild.id,
             name=name,
@@ -450,16 +423,11 @@ class Warnings(ModuleCog, name="warnings"):
     @discord.app_commands.describe(name="Name of the reason preset to delete")
     @commands.guild_only()
     @checks.admin_or_permissions(administrator=True)
-    async def warnset_reason_delete(self, ctx: GuildContext, name: str):
+    async def warnset_reason_delete(self, ctx: GuildContext, name: str) -> None:
         """Delete a configured preset warning reason."""
         deleted = await self.bot.warning_repo.delete_reason(ctx.guild.id, name)
         if not deleted:
-            await ctx.send(
-                embed=error_embed(
-                    description=f"Reason preset `{name}` was not found for this server."
-                )
-            )
-            return
+            raise UserFacingError(f"Reason preset `{name}` was not found for this server.")
 
         await ctx.send(
             embed=success_embed(
@@ -469,5 +437,5 @@ class Warnings(ModuleCog, name="warnings"):
         )
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Warnings(bot))

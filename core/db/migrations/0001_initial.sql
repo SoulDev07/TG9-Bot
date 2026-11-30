@@ -34,11 +34,18 @@ CREATE TABLE IF NOT EXISTS blacklist (
     created_by INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS bot_statuses (
+    text TEXT PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS mod_cases (
     id INTEGER PRIMARY KEY,
     guild_id INTEGER NOT NULL,
     case_number INTEGER NOT NULL,
-    action TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN (
+        'warn', 'pardon', 'timeout', 'untimeout', 'kick', 'ban',
+        'softban', 'tempban', 'hackban', 'massban', 'unban'
+    )),
     user_id INTEGER NOT NULL,
     moderator_id INTEGER NOT NULL,
     reason TEXT NOT NULL DEFAULT 'Not specified',
@@ -91,7 +98,9 @@ CREATE TABLE IF NOT EXISTS warnings (
     points INTEGER NOT NULL DEFAULT 1 CHECK (points > 0),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     expires_at TEXT,
-    case_number INTEGER
+    case_number INTEGER,
+    pardoned_at TEXT,
+    pardoned_by INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_warnings_active ON warnings(guild_id, user_id, expires_at);

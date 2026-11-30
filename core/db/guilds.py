@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-import aiosqlite
 from aiocache import SimpleMemoryCache
 
 from core.db.base import BaseRepository
@@ -33,10 +32,6 @@ _GUILD_SCOPED_TABLES = (
 )
 
 
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
-
-
 class GuildRepository(BaseRepository):
     """Repository handling per-guild settings, modules, and roles with aiocache."""
 
@@ -46,23 +41,10 @@ class GuildRepository(BaseRepository):
         super().__init__(db)
         self._cache = SimpleMemoryCache(ttl=300)
 
-    @staticmethod
-    def _row_to_settings(row: aiosqlite.Row) -> GuildSettings:
-        return GuildSettings(
-            guild_id=row["guild_id"],
-            prefix=row["prefix"],
-            modlog_channel_id=row["modlog_channel_id"],
-            welcome_channel_id=row["welcome_channel_id"],
-            welcome_message=row["welcome_message"],
-            left_at=_parse_dt(row["left_at"]),
-            created_at=datetime.fromisoformat(row["created_at"]),
-            updated_at=datetime.fromisoformat(row["updated_at"]),
-        )
-
     async def get_prefix(self, guild_id: int, default: str = "!") -> str:
         """Fetch custom prefix from memory cache or database."""
         cache_key = f"prefix:{guild_id}"
-        cached = await self._cache.get(cache_key)
+        cached: str | None = await self._cache.get(cache_key)
         if cached is not None:
             return cached
 
@@ -87,7 +69,7 @@ class GuildRepository(BaseRepository):
         if not row:
             return None
 
-        settings = self._row_to_settings(row)
+        settings = GuildSettings.model_validate(dict(row))
         await self._cache.set(cache_key, settings, ttl=300)
         await self._cache.set(f"prefix:{guild_id}", settings.prefix, ttl=600)
         return settings
@@ -115,7 +97,6 @@ class GuildRepository(BaseRepository):
                     """,
                     (guild_id, spec.name, int(spec.default_enabled)),
                 )
-            await conn.commit()
 
         created = await self.get(guild_id)
         assert created is not None
@@ -130,7 +111,6 @@ class GuildRepository(BaseRepository):
                 f"UPDATE guild_settings SET {column} = ?, updated_at = ? WHERE guild_id = ?",
                 (value, now_iso, guild_id),
             )
-            await conn.commit()
         await self._cache.delete(f"guild_settings:{guild_id}")
 
     async def update_prefix(self, guild_id: int, prefix: str) -> None:
@@ -154,7 +134,7 @@ class GuildRepository(BaseRepository):
         """Check whether a specific feature module is enabled in a guild."""
         name = module.lower()
         cache_key = f"mod:{guild_id}:{name}"
-        cached = await self._cache.get(cache_key)
+        cached: bool | None = await self._cache.get(cache_key)
         if cached is not None:
             return cached
 
@@ -198,7 +178,6 @@ class GuildRepository(BaseRepository):
                 """,
                 (guild_id, name, int(enabled)),
             )
-            await conn.commit()
         await self._cache.set(f"mod:{guild_id}:{name}", enabled, ttl=300)
 
     async def add_role(self, guild_id: int, role_id: int, role_type: str) -> None:
@@ -214,7 +193,6 @@ class GuildRepository(BaseRepository):
                 """,
                 (guild_id, role_id, normalized_type),
             )
-            await conn.commit()
 
         await self._cache.delete(f"roles:{guild_id}:{normalized_type}")
 
@@ -229,7 +207,6 @@ class GuildRepository(BaseRepository):
                 """,
                 (guild_id, role_id, normalized_type),
             )
-            await conn.commit()
             removed = cursor.rowcount > 0
 
         if removed:
@@ -292,7 +269,6 @@ class GuildRepository(BaseRepository):
                 "UPDATE guild_settings SET left_at = COALESCE(left_at, ?) WHERE guild_id = ?",
                 (stamp, guild_id),
             )
-            await conn.commit()
         await self._cache.delete(f"guild_settings:{guild_id}")
 
     async def mark_rejoined(self, guild_id: int) -> None:
@@ -302,7 +278,6 @@ class GuildRepository(BaseRepository):
                 "UPDATE guild_settings SET left_at = NULL WHERE guild_id = ? AND left_at IS NOT NULL",
                 (guild_id,),
             )
-            await conn.commit()
         await self._cache.delete(f"guild_settings:{guild_id}")
 
     async def get_guilds_left_before(self, cutoff: datetime) -> list[int]:
@@ -319,7 +294,6 @@ class GuildRepository(BaseRepository):
         async with self.db.write() as conn:
             for table in _GUILD_SCOPED_TABLES:
                 await conn.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
-            await conn.commit()
 
         await self._cache.delete(f"guild_settings:{guild_id}")
         await self._cache.delete(f"prefix:{guild_id}")

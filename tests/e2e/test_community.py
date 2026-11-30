@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import discord.ext.test as dpytest
+import pytest
 
+from core.exceptions import UserFacingError
 from tests.e2e.conftest import last_embed, say
 
 
@@ -15,9 +17,9 @@ async def test_warn_creates_warning_and_case(e2e_bot, admin, target):
     assert "spamming links" in str(last_embed().to_dict())
 
 
-async def test_warning_delete_unknown_id(e2e_bot, admin):
-    await say("!warnings delete 999", admin)
-    assert last_embed().title == "Error!"
+async def test_warning_pardon_unknown_id(e2e_bot, admin):
+    with pytest.raises(UserFacingError, match="not found"):
+        await say("!warnings pardon 999", admin)
 
 
 async def test_warning_settings_roundtrip(e2e_bot, admin, guild):
@@ -33,8 +35,8 @@ async def test_warning_settings_roundtrip(e2e_bot, admin, guild):
     assert "kick" in str(last_embed().to_dict()).lower()
     await say("!warnset action delete 3", admin)
     assert last_embed().title == "Threshold Removed"
-    await say("!warnset action delete 3", admin)
-    assert "No action threshold" in last_embed().description
+    with pytest.raises(UserFacingError, match="No action threshold"):
+        await say("!warnset action delete 3", admin)
 
     await say("!warnset reason set flooding 2 Flooding", admin)
     assert last_embed().title == "Reason Preset Configured"
@@ -63,12 +65,12 @@ async def test_case_lookup_and_edit(e2e_bot, admin, target):
 
 
 async def test_case_view_missing(e2e_bot, admin):
-    await say("!case view 42", admin)
-    assert last_embed().title == "Error!"
+    with pytest.raises(UserFacingError, match="#42"):
+        await say("!case view 42", admin)
 
 
 async def test_remindme_lifecycle(e2e_bot, admin):
-    await say("!remindme 10m take a break", admin)
+    await say("!remindme 10m message: take a break", admin)
     assert last_embed().title == "⏰ Reminder Set!"
     reminders = await e2e_bot.reminder_repo.get_user_reminders(admin.id)
     assert len(reminders) == 1
@@ -78,12 +80,12 @@ async def test_remindme_lifecycle(e2e_bot, admin):
 
     await say(f"!reminders delete {reminders[0].id}", admin)
     assert await e2e_bot.reminder_repo.get_user_reminders(admin.id) == []
-    await say(f"!reminders delete {reminders[0].id}", admin)
-    assert last_embed().title == "Not Found"
+    with pytest.raises(UserFacingError, match="not found"):
+        await say(f"!reminders delete {reminders[0].id}", admin)
 
 
 async def test_remindrepeat_creates_recurring(e2e_bot, admin):
-    await say("!remindrepeat 1h 2h stretch", admin)
+    await say("!remindrepeat 1h message: stretch", admin)
     assert "Recurring" in last_embed().title
     assert len(await e2e_bot.reminder_repo.get_user_reminders(admin.id)) == 1
 

@@ -14,6 +14,7 @@ from cogs.moderation import Moderation
 from cogs.owner import Owner
 from cogs.reminders import Reminders
 from cogs.setup import Setup
+from core.exceptions import UserFacingError
 from tests.helpers import FakeGuild, make_member
 
 
@@ -38,16 +39,6 @@ class TestCleanup:
         assert ctx.channel.purge.await_args.kwargs["limit"] == 10
         assert "2" in sent_embeds(ctx)[-1].description
 
-    @pytest.mark.parametrize("method", ["purge", "purge_messages"])
-    async def test_purge_rejects_non_positive_amount(self, cog, ctx, method):
-        await getattr(cog, method).callback(cog, ctx, amount=0)
-        ctx.channel.purge.assert_not_awaited()
-        assert "at least 1" in sent_embeds(ctx)[-1].description
-
-    async def test_purge_caps_amount(self, cog, ctx):
-        await cog.purge_messages.callback(cog, ctx, amount=99999)
-        assert ctx.channel.purge.await_args.kwargs["limit"] == 1000
-
     @pytest.mark.parametrize(
         "method,kwargs",
         [
@@ -64,20 +55,8 @@ class TestCleanup:
         await getattr(cog, method).callback(cog, ctx, **kwargs)
         assert callable(ctx.channel.purge.await_args.kwargs["check"])
 
-    @pytest.mark.parametrize("method", ["purge_user", "purge_bot"])
-    async def test_filtered_purges_reject_non_positive_amount(
-        self, cog, ctx, target_member, method
-    ):
-        kwargs = {"amount": 0}
-        if method == "purge_user":
-            kwargs["member"] = target_member
-        await getattr(cog, method).callback(cog, ctx, **kwargs)
-        ctx.channel.purge.assert_not_awaited()
-
-    async def test_purge_after_validates_message_id(self, cog, ctx):
-        await cog.purge_after.callback(cog, ctx, message_id="invalid", limit=5)
-        ctx.channel.purge.assert_not_awaited()
-        await cog.purge_after.callback(cog, ctx, message_id="12345", limit=5)
+    async def test_purge_after_uses_the_message_id(self, cog, ctx):
+        await cog.purge_after.callback(cog, ctx, message_id=12345, limit=5)
         assert ctx.channel.purge.await_args.kwargs["after"].id == 12345
 
 
@@ -104,7 +83,8 @@ class TestGeneral:
         await cog.prefix.callback(cog, ctx, new_prefix=None)
         await cog.prefix.callback(cog, ctx, new_prefix="?")
         assert await bot.guild_repo.get_prefix(ctx.guild.id, default="!") == "?"
-        await cog.prefix.callback(cog, ctx, new_prefix="toolongprefix123")
+        with pytest.raises(UserFacingError, match="between 1 and 10"):
+            await cog.prefix.callback(cog, ctx, new_prefix="toolongprefix123")
         assert await bot.guild_repo.get_prefix(ctx.guild.id, default="!") == "?"
 
     async def test_userinfo_and_avatar(self, cog, ctx, target_member):
@@ -122,12 +102,6 @@ class TestGeneral:
 
 
 class TestReminders:
-    async def test_invalid_inputs_are_rejected(self, bot, ctx):
-        cog = Reminders(bot)
-        await cog.remindme.callback(cog, ctx, duration="nonsense", message="x")
-        await cog.remindrepeat.callback(cog, ctx, interval="10s", message="too fast")
-        assert await bot.reminder_repo.get_user_reminders(ctx.author.id) == []
-
     async def test_delivery_reschedules_recurring_reminders(self, bot, ctx):
         cog = Reminders(bot)
         record = await bot.reminder_repo.create_reminder(
@@ -157,24 +131,14 @@ class TestModerationExtras:
         monkeypatch.setattr("views.confirm.ConfirmView.wait", confirm)
         return Moderation(bot)
 
-    async def test_unban_and_hackban_validate_ids(self, cog, ctx):
-        await cog.unban.callback(cog, ctx, user_id="not_id")
-        assert "Invalid user ID" in sent_embeds(ctx)[-1].description
-        await cog.hackban.callback(cog, ctx, user_id="not_id")
-        assert "numeric" in sent_embeds(ctx)[-1].description
-
     async def test_hackban_records_case(self, cog, ctx, bot):
-        await cog.hackban.callback(cog, ctx, user_id="12345", reason="Prebanned")
+        await cog.hackban.callback(cog, ctx, user_id=12345, reason="Prebanned")
         assert sent_embeds(ctx)[-1].title == "User Pre-emptively Banned"
         assert await bot.case_repo.get_case(ctx.guild.id, 1) is not None
 
     async def test_unban_by_id(self, cog, ctx):
-        await cog.unban.callback(cog, ctx, user_id="12345", reinvite=False, reason="Appeal")
+        await cog.unban.callback(cog, ctx, user_id=12345, reinvite=False, reason="Appeal")
         assert sent_embeds(ctx)[-1].title == "User Unbanned"
-
-    async def test_massban_requires_valid_ids(self, cog, ctx):
-        await cog.massban.callback(cog, ctx, user_ids="not_numeric")
-        assert "No valid" in sent_embeds(ctx)[-1].description
 
     async def test_massban_confirmed(self, cog, ctx):
         prompt = AsyncMock()
@@ -182,7 +146,7 @@ class TestModerationExtras:
         ctx.guild.bulk_ban.return_value = SimpleNamespace(
             banned=[discord.Object(id=111), discord.Object(id=222)], failed=[]
         )
-        await cog.massban.callback(cog, ctx, user_ids="111 222 111")
+        await cog.massban.callback(cog, ctx, user_ids=[111, 222])
         final = prompt.edit.await_args.kwargs["embed"]
         assert final.title == "Mass Ban Complete"
         assert "2" in final.description
@@ -198,9 +162,11 @@ class TestOwnerExtras:
         await cog.status_set.callback(cog, ctx, sentence="Testing Tg9")
         bot.change_presence.assert_awaited()
         await cog.status_add.callback(cog, ctx, sentence="Status 2")
-        assert "Status 2" in bot.config.statuses
+        assert "Status 2" in await bot.status_repo.get_all()
+        with pytest.raises(UserFacingError):
+            await cog.status_add.callback(cog, ctx, sentence="Status 2")
         await cog.status_remove.callback(cog, ctx, sentence="Status 2")
-        assert "Status 2" not in bot.config.statuses
+        assert "Status 2" not in await bot.status_repo.get_all()
         await cog.status.callback(cog, ctx)
 
     async def test_sync_scopes(self, cog, ctx, bot):
@@ -233,5 +199,6 @@ class TestSetupAndBuilder:
         await cog.builder.callback(cog, ctx, title="New Announcement")
         assert ctx.send.await_args.kwargs.get("view") is not None
         ctx.send.reset_mock()
-        await cog.edit_embed.callback(cog, ctx, message_id="invalid")
-        assert "view" not in ctx.send.await_args.kwargs
+        with pytest.raises(UserFacingError, match="Invalid channel"):
+            await cog.edit_embed.callback(cog, ctx, message_id=1)
+        ctx.send.assert_not_awaited()

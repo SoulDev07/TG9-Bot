@@ -10,14 +10,7 @@ import discord
 import pytest
 
 from core.exceptions import HierarchyError
-from services.moderation import (
-    BULK_BAN_LIMIT,
-    MassBanResult,
-    massban_summary_embed,
-    massban_users,
-    tempban_member,
-    warn_member,
-)
+from services.moderation import BULK_BAN_LIMIT, MassBanResult, massban_summary_embed
 from tests.helpers import (
     BOT_ID,
     GUILD_OWNER_ID,
@@ -41,7 +34,9 @@ def target(guild: FakeGuild):
 
 class TestWarnEscalation:
     async def test_below_threshold_does_not_escalate(self, ctx, target) -> None:
-        result = await warn_member(ctx, target, reason="spam", points=1)
+        result = await ctx.bot.moderation.warn(
+            ctx.guild, ctx.author, target, reason="spam", points=1
+        )
         await drain_background_tasks()
 
         assert result.total_points == 1
@@ -52,7 +47,9 @@ class TestWarnEscalation:
     async def test_threshold_applies_timeout_and_attributes_it_to_the_bot(
         self, ctx, target, bot
     ) -> None:
-        result = await warn_member(ctx, target, reason="toxicity", points=3)
+        result = await ctx.bot.moderation.warn(
+            ctx.guild, ctx.author, target, reason="toxicity", points=3
+        )
         await drain_background_tasks()
 
         assert result.escalation is not None
@@ -70,7 +67,9 @@ class TestWarnEscalation:
     async def test_failed_escalation_records_no_phantom_case(self, ctx, target, bot) -> None:
         target.timeout.side_effect = forbidden()
 
-        result = await warn_member(ctx, target, reason="toxicity", points=3)
+        result = await ctx.bot.moderation.warn(
+            ctx.guild, ctx.author, target, reason="toxicity", points=3
+        )
         await drain_background_tasks()
 
         assert result.escalation is not None
@@ -81,7 +80,7 @@ class TestWarnEscalation:
 
     async def test_only_highest_crossed_threshold_fires(self, ctx, target, bot) -> None:
         # One big warning jumps past both the 3-point timeout and the 5-point kick.
-        result = await warn_member(ctx, target, reason="x", points=6)
+        result = await ctx.bot.moderation.warn(ctx.guild, ctx.author, target, reason="x", points=6)
         await drain_background_tasks()
 
         assert result.escalation is not None
@@ -94,7 +93,7 @@ class TestWarnEscalation:
         target.send.side_effect = lambda *a, **k: order.append("dm")
         target.kick.side_effect = lambda *a, **k: order.append("kick")
 
-        await warn_member(ctx, target, reason="x", points=5)
+        await ctx.bot.moderation.warn(ctx.guild, ctx.author, target, reason="x", points=5)
         await drain_background_tasks()
 
         assert order == ["dm", "kick"]
@@ -102,10 +101,10 @@ class TestWarnEscalation:
     async def test_cannot_warn_someone_who_outranks_you(self, ctx, guild) -> None:
         boss = guild.add_member(make_member(900, position=60))
         with pytest.raises(HierarchyError):
-            await warn_member(ctx, boss, reason="x")
+            await ctx.bot.moderation.warn(ctx.guild, ctx.author, boss, reason="x")
 
     async def test_preset_reason_supplies_points(self, ctx, target) -> None:
-        result = await warn_member(ctx, target, reason="hate speech")
+        result = await ctx.bot.moderation.warn(ctx.guild, ctx.author, target, reason="hate speech")
         await drain_background_tasks()
         assert result.warning.points == 5
         assert result.escalation is not None
@@ -114,7 +113,9 @@ class TestWarnEscalation:
 
 class TestTempban:
     async def test_schedules_unban_and_bans(self, ctx, target, bot) -> None:
-        case, unban_at = await tempban_member(ctx, target, timedelta(hours=1), "raid")
+        case, unban_at = await ctx.bot.moderation.tempban(
+            ctx.guild, ctx.author, target, timedelta(hours=1), "raid"
+        )
         await drain_background_tasks()
 
         target.ban.assert_awaited_once()
@@ -125,7 +126,9 @@ class TestTempban:
         target.ban.side_effect = forbidden()
 
         with pytest.raises(discord.Forbidden):
-            await tempban_member(ctx, target, timedelta(hours=1), "raid")
+            await ctx.bot.moderation.tempban(
+                ctx.guild, ctx.author, target, timedelta(hours=1), "raid"
+            )
 
         assert await bot.tempban_repo.get_tempban(ctx.guild.id, TARGET_ID) is None
         assert await bot.case_repo.get_cases_for_user(ctx.guild.id, TARGET_ID) == []
@@ -138,7 +141,7 @@ class TestTempban:
             seen.append(await bot.tempban_repo.get_tempban(ctx.guild.id, TARGET_ID))
 
         target.ban.side_effect = ban
-        await tempban_member(ctx, target, timedelta(hours=1), "raid")
+        await ctx.bot.moderation.tempban(ctx.guild, ctx.author, target, timedelta(hours=1), "raid")
         await drain_background_tasks()
 
         assert seen[0] is not None
@@ -161,7 +164,9 @@ class TestMassban:
     async def test_uses_bulk_endpoint_and_records_a_case_per_banned_user(self, ctx, bot) -> None:
         ctx.guild.bulk_ban = _bulk_ban_outcome(failing={103})
 
-        result = await massban_users(ctx, [101, 102, 103], reason="raid")
+        result = await ctx.bot.moderation.massban(
+            ctx.guild, ctx.author, [101, 102, 103], reason="raid"
+        )
         await drain_background_tasks()
 
         ctx.guild.bulk_ban.assert_awaited_once()
@@ -173,7 +178,9 @@ class TestMassban:
     async def test_protected_ids_are_skipped_without_calling_discord(self, ctx) -> None:
         ctx.guild.bulk_ban = _bulk_ban_outcome()
 
-        result = await massban_users(ctx, [GUILD_OWNER_ID, BOT_ID, MODERATOR_ID])
+        result = await ctx.bot.moderation.massban(
+            ctx.guild, ctx.author, [GUILD_OWNER_ID, BOT_ID, MODERATOR_ID]
+        )
 
         assert result.banned == []
         assert sorted(result.failed) == sorted([GUILD_OWNER_ID, BOT_ID, MODERATOR_ID])
@@ -183,7 +190,7 @@ class TestMassban:
         guild.add_member(make_member(901, position=60))
         ctx.guild.bulk_ban = _bulk_ban_outcome()
 
-        result = await massban_users(ctx, [901, 902])
+        result = await ctx.bot.moderation.massban(ctx.guild, ctx.author, [901, 902])
 
         assert result.failed == [901]
         assert result.banned == [902]
@@ -192,7 +199,7 @@ class TestMassban:
         ctx.guild.bulk_ban = _bulk_ban_outcome()
         ids = list(range(10_000, 10_000 + BULK_BAN_LIMIT * 2 + 50))
 
-        result = await massban_users(ctx, ids)
+        result = await ctx.bot.moderation.massban(ctx.guild, ctx.author, ids)
         await drain_background_tasks()
 
         assert ctx.guild.bulk_ban.await_count == 3
@@ -205,7 +212,7 @@ class TestMassban:
             side_effect=discord.HTTPException(MagicMock(status=500), "x")
         )
 
-        result = await massban_users(ctx, [101, 102])
+        result = await ctx.bot.moderation.massban(ctx.guild, ctx.author, [101, 102])
 
         assert result.banned == []
         assert result.failed == [101, 102]
@@ -220,7 +227,9 @@ class TestMassban:
         await bot.guild_repo.set_modlog_channel(guild.id, 77)
         ctx.guild.bulk_ban = _bulk_ban_outcome()
 
-        await massban_users(ctx, [101, 102, 103, 104, 105], reason="raid")
+        await ctx.bot.moderation.massban(
+            ctx.guild, ctx.author, [101, 102, 103, 104, 105], reason="raid"
+        )
         await drain_background_tasks()
 
         channel.send.assert_awaited_once()

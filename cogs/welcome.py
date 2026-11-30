@@ -10,7 +10,8 @@ from discord.ext import commands
 
 from core import checks
 from core.context import GuildContext
-from core.embeds import error_embed, info_embed, success_embed
+from core.embeds import info_embed, success_embed
+from core.exceptions import UserFacingError
 from core.logger import get_logger
 from core.modules import ModuleCog
 
@@ -51,7 +52,7 @@ class Welcome(ModuleCog, name="welcome"):
 
     module_name = "welcome"
 
-    def __init__(self, bot: Tg9Bot):
+    def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
 
     @commands.Cog.listener()
@@ -92,7 +93,7 @@ class Welcome(ModuleCog, name="welcome"):
     @discord.app_commands.default_permissions(manage_guild=True)
     @commands.guild_only()
     @checks.admin_or_permissions(manage_guild=True)
-    async def welcome(self, ctx: GuildContext):
+    async def welcome(self, ctx: GuildContext) -> None:
         """Show the current welcome configuration."""
         if ctx.invoked_subcommand is not None:
             return
@@ -124,7 +125,9 @@ class Welcome(ModuleCog, name="welcome"):
     @discord.app_commands.describe(channel="Channel to greet members in (omit to disable)")
     @commands.guild_only()
     @checks.admin_or_permissions(manage_guild=True)
-    async def welcome_channel(self, ctx: GuildContext, channel: discord.TextChannel | None = None):
+    async def welcome_channel(
+        self, ctx: GuildContext, channel: discord.TextChannel | None = None
+    ) -> None:
         """Set or clear the welcome channel."""
         await self.bot.guild_repo.get_or_create(ctx.guild.id, self.bot.config.prefix)
         await self.bot.guild_repo.set_welcome_channel(ctx.guild.id, channel.id if channel else None)
@@ -142,7 +145,7 @@ class Welcome(ModuleCog, name="welcome"):
     )
     @commands.guild_only()
     @checks.admin_or_permissions(manage_guild=True)
-    async def welcome_message(self, ctx: GuildContext, *, text: str | None = None):
+    async def welcome_message(self, ctx: GuildContext, *, text: str | None = None) -> None:
         """View, set or reset the welcome message template."""
         settings = await self.bot.guild_repo.get_or_create(ctx.guild.id, self.bot.config.prefix)
 
@@ -161,12 +164,9 @@ class Welcome(ModuleCog, name="welcome"):
             return
 
         if len(text) > MAX_TEMPLATE_LENGTH:
-            await ctx.send(
-                embed=error_embed(
-                    description=f"Welcome messages are limited to {MAX_TEMPLATE_LENGTH} characters."
-                )
+            raise UserFacingError(
+                f"Welcome messages are limited to {MAX_TEMPLATE_LENGTH} characters."
             )
-            return
 
         await self.bot.guild_repo.set_welcome_message(ctx.guild.id, text)
         await ctx.send(embed=success_embed(description="Welcome message updated."))
@@ -174,12 +174,12 @@ class Welcome(ModuleCog, name="welcome"):
     @welcome.command(name="test", description="Preview the welcome message as if you just joined")
     @commands.guild_only()
     @checks.admin_or_permissions(manage_guild=True)
-    async def welcome_test(self, ctx: GuildContext):
+    async def welcome_test(self, ctx: GuildContext) -> None:
         """Render the welcome message for the invoker without pinging anyone."""
         settings = await self.bot.guild_repo.get_or_create(ctx.guild.id, self.bot.config.prefix)
         content = render_welcome(settings.welcome_message or DEFAULT_WELCOME_MESSAGE, ctx.author)
         await ctx.send(content, allowed_mentions=discord.AllowedMentions.none())
 
 
-async def setup(bot: Tg9Bot):
+async def setup(bot: Tg9Bot) -> None:
     await bot.add_cog(Welcome(bot))

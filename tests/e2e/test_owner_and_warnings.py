@@ -7,6 +7,7 @@ import discord
 import pytest
 
 from cogs.warnings import warning_reason_autocomplete
+from core.exceptions import UserFacingError
 from tests.e2e.conftest import last_embed, say
 
 
@@ -71,15 +72,15 @@ async def test_reload_all_reports_failures(e2e_bot, admin, monkeypatch):
 
 
 async def test_blacklist_list_and_missing_removal(e2e_bot, admin, target):
-    await say(f"!blacklist remove <@{target.id}>", admin)
-    assert last_embed().title
+    with pytest.raises(UserFacingError, match="not in the blacklist"):
+        await say(f"!blacklist remove <@{target.id}>", admin)
     await say("!blacklist", admin)
     assert last_embed().title
 
 
 async def test_status_remove_unknown_sentence(e2e_bot, admin):
-    await say("!status remove never-added", admin)
-    assert last_embed().title == "Error!"
+    with pytest.raises(UserFacingError, match="not in the statuses"):
+        await say("!status remove never-added", admin)
     await say("!status", admin)
     assert last_embed().title
 
@@ -100,13 +101,19 @@ async def test_warn_without_points_uses_default(e2e_bot, admin, target):
     assert "+1" in str(last_embed().to_dict())
 
 
-async def test_warning_delete_removes_record(e2e_bot, admin, target):
+async def test_warning_pardon_keeps_the_record_but_removes_its_points(e2e_bot, admin, target):
     guild_id, user_id = target.guild.id, target.id
     await say(f"!warn <@{user_id}> oops", admin)
     last_embed()
     [record] = await e2e_bot.warning_repo.get_warnings(guild_id, user_id)
-    await say(f"!warnings delete {record.id}", admin)
-    assert await e2e_bot.warning_repo.get_warnings(guild_id, user_id) == []
+    await say(f"!warnings pardon {record.id}", admin)
+    assert last_embed().title == "Warning Pardoned"
+
+    [kept] = await e2e_bot.warning_repo.get_warnings(guild_id, user_id)
+    assert kept.is_pardoned
+    assert await e2e_bot.warning_repo.get_active_points(guild_id, user_id) == 0
+    actions = [c.action for c in await e2e_bot.case_repo.get_cases_for_user(guild_id, user_id)]
+    assert "pardon" in actions
 
 
 async def test_warnings_for_clean_member(e2e_bot, admin, target):

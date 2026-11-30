@@ -16,10 +16,20 @@ from core.db import (
     DatabaseManager,
     GuildRepository,
     ReminderRepository,
+    StatusRepository,
     TempBanRepository,
     WarningRepository,
 )
-from tests.helpers import BOT_ID, MODERATOR_ID, FakeGuild, make_context, make_member
+from services.moderation import ModerationService
+from services.modlog import CASE_EVENT, EMBED_EVENT, ModlogService
+from tests.helpers import (
+    BOT_ID,
+    MODERATOR_ID,
+    FakeGuild,
+    make_context,
+    make_member,
+    run_in_background,
+)
 
 
 @pytest.fixture
@@ -34,7 +44,7 @@ async def db(tmp_path: Path):
 @pytest.fixture
 def bot(db: DatabaseManager) -> SimpleNamespace:
     """A bot double wired to real repositories on the temp database."""
-    return SimpleNamespace(
+    fake = SimpleNamespace(
         config=BotConfig(owners=set()),
         user=SimpleNamespace(id=BOT_ID),
         db=db,
@@ -44,8 +54,22 @@ def bot(db: DatabaseManager) -> SimpleNamespace:
         tempban_repo=TempBanRepository(db),
         warning_repo=WarningRepository(db),
         reminder_repo=ReminderRepository(db),
+        status_repo=StatusRepository(db),
         fetch_user=AsyncMock(side_effect=discord.NotFound(AsyncMock(status=404), "unknown")),
+        get_guild=lambda guild_id: None,
     )
+    fake.modlog = ModlogService(fake)  # type: ignore[arg-type]
+    fake.moderation = ModerationService(fake)  # type: ignore[arg-type]
+
+    def dispatch(event: str, guild: object, *args: object) -> None:
+        """Mimic the Modlog cog: deliver case and embed events to the modlog service."""
+        if event == CASE_EVENT:
+            run_in_background(fake.modlog.post_case(guild, *args))
+        elif event == EMBED_EVENT:
+            run_in_background(fake.modlog.post_embed(guild, *args))
+
+    fake.dispatch = dispatch
+    return fake
 
 
 @pytest.fixture

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Callable
+from typing import Any
 
 import discord
 from discord.ext.commands import Context, check
 
 from core.exceptions import MissingRoleOrPermission, UserNotGuildOwner, UserNotOwner
+
+type CheckDecorator = Callable[[Any], Any]
+"""A `commands.check` decorator; the wrapped command type is deliberately left open."""
 
 
 class PrivilegeLevel(enum.IntEnum):
@@ -53,7 +58,7 @@ def get_audit_reason(
     return f"Action by {author} ({author.id}): {reason}"[:max_length]
 
 
-def is_owner():
+def is_owner() -> CheckDecorator:
     """Restrict a command to registered bot owners."""
 
     async def predicate(ctx: Context) -> bool:
@@ -64,7 +69,7 @@ def is_owner():
     return check(predicate)
 
 
-def guildowner():
+def guildowner() -> CheckDecorator:
     """Restrict a command to the server owner (bot owners always pass)."""
 
     async def predicate(ctx: Context) -> bool:
@@ -75,7 +80,9 @@ def guildowner():
     return check(predicate)
 
 
-def _tier_or_permissions(level: PrivilegeLevel, role_type: str, perms: dict[str, bool]):
+def _tier_or_permissions(
+    level: PrivilegeLevel, role_type: str, perms: dict[str, bool]
+) -> CheckDecorator:
     """Pass for members at ``level`` or above, or holding every Discord permission in ``perms``."""
     required = discord.Permissions(**perms)
 
@@ -99,11 +106,11 @@ def _tier_or_permissions(level: PrivilegeLevel, role_type: str, perms: dict[str,
     return check(predicate)
 
 
-def admin_or_permissions(**perms: bool):
+def admin_or_permissions(**perms: bool) -> CheckDecorator:
     """Require an admin role, or the given Discord permissions."""
     return _tier_or_permissions(PrivilegeLevel.ADMIN, "admin", perms)
 
 
-def mod_or_permissions(**perms: bool):
+def mod_or_permissions(**perms: bool) -> CheckDecorator:
     """Require a mod or admin role, Manage Server, or the given Discord permissions."""
     return _tier_or_permissions(PrivilegeLevel.MOD, "mod", perms)
