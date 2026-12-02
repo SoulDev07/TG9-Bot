@@ -115,3 +115,37 @@ async def test_database_schema_check_constraints(db_manager: DatabaseManager) ->
         assert row is not None
         assert row["created_at"] is not None
         assert row["updated_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_outermost_write_commits_and_failure_rolls_back(
+    db_manager: DatabaseManager,
+) -> None:
+    """Verify that outermost write commits and errors trigger a rollback."""
+    async with db_manager.write() as conn:
+        await conn.execute("INSERT INTO bot_statuses (text) VALUES ('kept')")
+
+    with pytest.raises(RuntimeError):
+        async with db_manager.write() as conn:
+            await conn.execute("INSERT INTO bot_statuses (text) VALUES ('lost')")
+            raise RuntimeError("boom")
+
+    async with db_manager.read() as conn:
+        rows = await (await conn.execute("SELECT text FROM bot_statuses")).fetchall()
+    assert [row["text"] for row in rows] == ["kept"]
+
+
+@pytest.mark.asyncio
+async def test_nested_write_joins_the_outer_transaction(
+    db_manager: DatabaseManager,
+) -> None:
+    """Verify nested write contexts join the outer transaction and roll back together."""
+    with pytest.raises(RuntimeError):
+        async with db_manager.write():
+            async with db_manager.write() as inner:
+                await inner.execute("INSERT INTO bot_statuses (text) VALUES ('nested')")
+            raise RuntimeError("outer fails after inner succeeded")
+
+    async with db_manager.read() as conn:
+        assert await (await conn.execute("SELECT 1 FROM bot_statuses")).fetchone() is None
+

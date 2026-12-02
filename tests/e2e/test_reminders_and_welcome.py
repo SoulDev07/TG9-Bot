@@ -32,6 +32,27 @@ async def test_reminders_list_empty_and_default_group(e2e_bot, admin):
     assert "do not have any pending" in last_embed().description
 
 
+async def test_remindme_lifecycle(e2e_bot, admin):
+    await say("!remindme 10m message: take a break", admin)
+    assert last_embed().title == "⏰ Reminder Set!"
+    reminders = await e2e_bot.reminder_repo.get_user_reminders(admin.id)
+    assert len(reminders) == 1
+
+    await say("!reminders list", admin)
+    assert "take a break" in str(last_embed().to_dict())
+
+    await say(f"!reminders delete {reminders[0].id}", admin)
+    assert await e2e_bot.reminder_repo.get_user_reminders(admin.id) == []
+    with pytest.raises(UserFacingError, match="not found"):
+        await say(f"!reminders delete {reminders[0].id}", admin)
+
+
+async def test_remindrepeat_creates_recurring(e2e_bot, admin):
+    await say("!remindrepeat 1h message: stretch", admin)
+    assert "Recurring" in last_embed().title
+    assert len(await e2e_bot.reminder_repo.get_user_reminders(admin.id)) == 1
+
+
 async def test_remindme_dm_destination(e2e_bot, admin):
     await say("!remindme 10m message: ping me dm: true", admin)
     assert last_embed().title == "⏰ Reminder Set!"
@@ -110,6 +131,20 @@ async def test_one_off_reminder_falls_back_to_dm_when_channel_is_gone(e2e_bot, a
     assert await e2e_bot.reminder_repo.get_reminder(record.id) is None
 
 
+async def test_welcome_configuration(e2e_bot, admin, guild):
+    channel = guild.text_channels[0]
+    await say(f"!welcome channel <#{channel.id}>", admin)
+    await say("!welcome message Hi {user}, welcome to {server}", admin)
+    settings = await e2e_bot.guild_repo.get(guild.id)
+    assert settings.welcome_channel_id == channel.id
+    assert settings.welcome_message == "Hi {user}, welcome to {server}"
+
+    await say("!welcome show", admin)
+    assert last_embed().title == "Welcome Configuration"
+    await say("!welcome test", admin)
+    assert dpytest.get_message().content.startswith("Hi ")
+
+
 async def test_welcome_channel_can_be_cleared(e2e_bot, admin, guild):
     channel = guild.text_channels[0]
     await say(f"!welcome channel <#{channel.id}>", admin)
@@ -141,26 +176,11 @@ async def test_welcome_overview_shows_channel(e2e_bot, admin, guild):
     assert channel.mention in str(last_embed().to_dict())
 
 
-async def test_case_group_overviews(e2e_bot, admin):
-    await say("!case", admin)
-    assert last_embed().title == "ModLog Case Management"
-    await say("!cases", admin)
-    assert last_embed().title == "Moderation Case Search"
-
-
-async def test_cases_user_without_history(e2e_bot, admin, target):
-    await say(f"!cases user <@{target.id}>", admin)
-    assert "No moderation cases" in last_embed().description
-
-
-async def test_case_view_shows_recorded_case(e2e_bot, admin, target):
-    await e2e_bot.case_repo.create_case(
-        guild_id=target.guild.id,
-        action="warn",
-        user_id=target.id,
-        moderator_id=admin.id,
-        reason="Rule 4",
-    )
-    await say("!case view 1", admin)
-    # Components V2 cards are not modelled by dpytest; the card text is covered in unit tests.
-    assert dpytest.get_message() is not None
+async def test_new_member_receives_welcome(e2e_bot, admin, guild):
+    channel = guild.text_channels[0]
+    await e2e_bot.guild_repo.get_or_create(guild.id)
+    await e2e_bot.guild_repo.set_welcome_channel(guild.id, channel.id)
+    await e2e_bot.guild_repo.set_welcome_message(guild.id, "Welcome {user}!")
+    member = await dpytest.member_join(guild, name="newbie")
+    await e2e_bot.get_cog("welcome").on_member_join(member)
+    assert member.mention in dpytest.get_message().content

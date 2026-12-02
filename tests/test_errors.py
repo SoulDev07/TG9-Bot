@@ -48,6 +48,12 @@ class TestClassification:
     def test_expected_errors_get_friendly_embeds(self, error, expected) -> None:
         assert _titles(error) == expected
 
+    def test_user_facing_error_renders_error_embed(self) -> None:
+        embed = expected_error_embed(exceptions.UserFacingError("Nope.", title="Denied"))
+        assert embed is not None
+        assert (embed.title, embed.description) == ("Denied", "Nope.")
+
+
     def test_unexpected_errors_are_not_classified(self) -> None:
         assert expected_error_embed(ValueError("bug")) is None
         assert expected_error_embed(KeyError("bug")) is None

@@ -13,6 +13,7 @@ from core.db import (
     DatabaseManager,
     GuildRepository,
     ReminderRepository,
+    StatusRepository,
     TempBanRepository,
     WarningRepository,
 )
@@ -305,3 +306,19 @@ async def test_setting_a_guild_value_provisions_missing_settings(db) -> None:
     await repo.set_welcome_channel(4242, 99)
     settings = await repo.get(4242)
     assert settings is not None and settings.welcome_channel_id == 99
+
+
+@pytest.mark.asyncio
+async def test_status_repository_flow(db: DatabaseManager) -> None:
+    """Test bot status seeding, additions, duplicates, and removals."""
+    repo = StatusRepository(db)
+    await repo.seed(["one", "two"])
+    await repo.seed(["ignored"])
+    assert await repo.get_all() == ["one", "two"]
+
+    assert await repo.add("three") is True
+    assert await repo.add("three") is False
+    assert await repo.remove("one") is True
+    assert await repo.remove("one") is False
+    assert await repo.get_all() == ["two", "three"]
+

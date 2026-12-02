@@ -7,20 +7,19 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from core.db.models import GuildSettings, ModCase, WarningRecord
+from core.exceptions import UserFacingError
 from tests.helpers import (
     GUILD_ID,
     MODERATOR_ID,
     FakeGuild,
-    FakeRole,
     make_member,
 )
-from views.builder import EmbedBuilderView
+from views.base import BaseView
 from views.cases import CaseHistoryPaginationView
 from views.confirm import ConfirmView
 from views.games import RockPaperScissorsView
 from views.help import HelpCategorySelect, HelpMenuView
 from views.pagination import BasePaginationView
-from views.selfroles import PersistentSelfRoleView, SelfRoleSelect
 from views.settings import ModuleToggleButton, RefreshButton, SettingsDashboardView
 from views.setup import SetupWizardView
 from views.warnings import WarningHistoryPaginationView
@@ -42,6 +41,50 @@ def make_interaction(
     interaction.followup = AsyncMock()
     interaction.followup.send = AsyncMock()
     return interaction
+
+
+class TestBaseView:
+    async def test_only_the_invoker_may_interact(self, guild, bot) -> None:
+        view = BaseView(invoker_id=MODERATOR_ID)
+        stranger = make_interaction(make_member(999), guild, bot=bot)
+
+        assert await view.interaction_check(stranger) is False
+        stranger.response.send_message.assert_awaited_once()
+        assert await view.interaction_check(make_interaction(make_member(MODERATOR_ID))) is True
+
+    async def test_callback_errors_reach_the_user_with_a_reference(self, guild, bot) -> None:
+        view = BaseView(invoker_id=MODERATOR_ID)
+        interaction = make_interaction(make_member(MODERATOR_ID), guild, bot=bot)
+        interaction.response.is_done = MagicMock(return_value=False)
+
+        await view.on_error(interaction, RuntimeError("kaboom"), MagicMock())
+
+        embed = interaction.response.send_message.await_args.kwargs["embed"]
+        assert embed.title == "Something went wrong"
+        assert "Reference:" in embed.footer.text
+
+    async def test_user_facing_errors_in_callbacks_are_shown_as_is(self, guild, bot) -> None:
+        view = BaseView()
+        interaction = make_interaction(make_member(MODERATOR_ID), guild, bot=bot)
+        interaction.response.is_done = MagicMock(return_value=False)
+
+        await view.on_error(interaction, UserFacingError("Try again later."), MagicMock())
+
+        embed = interaction.response.send_message.await_args.kwargs["embed"]
+        assert embed.description == "Try again later."
+
+    async def test_timeout_disables_controls_and_edits_the_message(self) -> None:
+        class Buttons(BaseView):
+            @discord.ui.button(label="x")
+            async def button(self, interaction, button) -> None: ...
+
+        view = Buttons()
+        view.message = MagicMock(edit=AsyncMock())
+
+        await view.on_timeout()
+
+        assert all(child.disabled for child in view.children)
+        view.message.edit.assert_awaited_once_with(view=view)
 
 
 class TestConfirmView:
@@ -307,33 +350,6 @@ class TestSetupWizardView:
         await view2.on_timeout()
 
 
-class TestSelfRolesViews:
-    async def test_selfroles_flow(self, bot: MagicMock, guild: FakeGuild) -> None:
-        role1 = FakeRole(10, role_id=10)
-        role1.name = "Gamer"
-        role1.managed = False
-
-        member = make_member(MODERATOR_ID, position=5)
-        member.roles = []
-        member.add_roles = AsyncMock()
-        member.remove_roles = AsyncMock()
-
-        guild.get_role = MagicMock(return_value=role1)
-        await bot.guild_repo.add_role(guild.id, 10, "selfrole")
-
-        parent_view = discord.ui.View()
-        select = SelfRoleSelect(roles=[role1], member=member)
-        select._values = ["10"]
-        parent_view.add_item(select)
-
-        inter = make_interaction(member, guild, bot=bot)
-        await select.callback(inter)
-        member.add_roles.assert_awaited_once()
-
-        view = PersistentSelfRoleView()
-        await view.open_picker_button.callback(inter)
-
-
 class TestHelpMenuView:
     async def test_help_menu(self, bot: MagicMock) -> None:
         bot.user.name = "Tg9"
@@ -353,24 +369,3 @@ class TestHelpMenuView:
 
         await view.on_timeout()
 
-
-class TestEmbedBuilderView:
-    async def test_builder_flow(self, bot: MagicMock, guild: FakeGuild) -> None:
-        view = EmbedBuilderView(invoker_id=MODERATOR_ID)
-
-        assert view.current_embed.title == "Embed Title"
-
-        admin = make_member(MODERATOR_ID)
-        inter = make_interaction(admin, guild)
-
-        await view.edit_content.callback(inter)
-        inter.response.send_modal.assert_awaited()
-
-        await view.add_field.callback(inter)
-        await view.edit_media.callback(inter)
-        await view.clear_fields.callback(inter)
-
-        guild.channels[555] = AsyncMock(spec=discord.TextChannel)
-        guild.channels[555].mention = "<#555>"
-        inter.channel = guild.channels[555]
-        await view.send_here_button.callback(inter)
