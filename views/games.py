@@ -31,7 +31,8 @@ class RockPaperScissorsView(BaseView):
 
     def __init__(self, invoker: discord.User | discord.Member, timeout: float = 60.0) -> None:
         super().__init__(invoker_id=invoker.id, timeout=timeout)
-        self.invoker = invoker
+        self._invoker_name = invoker.display_name
+        self._invoker_avatar_url = invoker.display_avatar.url
 
     async def _handle_choice(self, interaction: discord.Interaction, user_choice: str) -> None:
         """Evaluate round result against bot pick and render results."""
@@ -70,8 +71,8 @@ class RockPaperScissorsView(BaseView):
             title=result_title,
             description=result_desc,
             color=result_color,
-            author_name=self.invoker.display_name,
-            author_icon=self.invoker.display_avatar.url,
+            author_name=self._invoker_name,
+            author_icon=self._invoker_avatar_url,
         )
 
         disable_items(self)

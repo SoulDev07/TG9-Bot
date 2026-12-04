@@ -241,37 +241,39 @@ def plan_import(guild: discord.Guild, document: SettingsDocument) -> ImportPlan:
 
 
 async def apply_plan(bot: Tg9Bot, guild: discord.Guild, plan: ImportPlan) -> None:
-    """Overwrite the server's configuration with ``plan``."""
+    """Overwrite the server's configuration with ``plan`` in a single transaction."""
     guilds = bot.guild_repo
-    await guilds.get_or_create(guild.id, default_prefix=bot.config.prefix)
-    await guilds.update_prefix(guild.id, plan.prefix)
-    await guilds.set_modlog_channel(guild.id, plan.modlog_channel_id)
-    await guilds.set_welcome_channel(guild.id, plan.welcome_channel_id)
-    await guilds.set_welcome_message(guild.id, plan.welcome_message)
-    for name, enabled in plan.modules.items():
-        await guilds.set_module_enabled(guild.id, name, enabled)
-
-    current = await guilds.get_all_roles(guild.id)
-    for role_type in ROLE_TYPES:
-        wanted = plan.roles.get(role_type, set())
-        for role_id in current.get(role_type, set()) - wanted:
-            await guilds.remove_role(guild.id, role_id, role_type)
-        for role_id in wanted - current.get(role_type, set()):
-            await guilds.add_role(guild.id, role_id, role_type)
-
     warnings = bot.warning_repo
-    await warnings.set_decay(guild.id, plan.warnings.decay_days)
-    wanted_reasons = {r.name.strip().lower() for r in plan.warnings.reasons}
-    for existing_reason in await warnings.get_reasons(guild.id):
-        if existing_reason.name.lower() not in wanted_reasons:
-            await warnings.delete_reason(guild.id, existing_reason.name)
-    for reason in plan.warnings.reasons:
-        await warnings.set_reason(guild.id, reason.name, reason.points, reason.description)
 
-    wanted_points = {a.points for a in plan.warnings.actions}
-    for existing_action in await warnings.get_actions(guild.id):
-        if existing_action.points not in wanted_points:
-            await warnings.delete_action(guild.id, existing_action.points)
-    for action in plan.warnings.actions:
-        duration = (action.duration_seconds or 3600) if action.action == "timeout" else None
-        await warnings.set_action(guild.id, action.points, action.action, duration)
+    async with bot.db.write():
+        await guilds.get_or_create(guild.id, default_prefix=bot.config.prefix)
+        await guilds.update_prefix(guild.id, plan.prefix)
+        await guilds.set_modlog_channel(guild.id, plan.modlog_channel_id)
+        await guilds.set_welcome_channel(guild.id, plan.welcome_channel_id)
+        await guilds.set_welcome_message(guild.id, plan.welcome_message)
+        for name, enabled in plan.modules.items():
+            await guilds.set_module_enabled(guild.id, name, enabled)
+
+        current = await guilds.get_all_roles(guild.id)
+        for role_type in ROLE_TYPES:
+            wanted = plan.roles.get(role_type, set())
+            for role_id in current.get(role_type, set()) - wanted:
+                await guilds.remove_role(guild.id, role_id, role_type)
+            for role_id in wanted - current.get(role_type, set()):
+                await guilds.add_role(guild.id, role_id, role_type)
+
+        await warnings.set_decay(guild.id, plan.warnings.decay_days)
+        wanted_reasons = {r.name.strip().lower() for r in plan.warnings.reasons}
+        for existing_reason in await warnings.get_reasons(guild.id):
+            if existing_reason.name.lower() not in wanted_reasons:
+                await warnings.delete_reason(guild.id, existing_reason.name)
+        for reason in plan.warnings.reasons:
+            await warnings.set_reason(guild.id, reason.name, reason.points, reason.description)
+
+        wanted_points = {a.points for a in plan.warnings.actions}
+        for existing_action in await warnings.get_actions(guild.id):
+            if existing_action.points not in wanted_points:
+                await warnings.delete_action(guild.id, existing_action.points)
+        for action in plan.warnings.actions:
+            duration = (action.duration_seconds or 3600) if action.action == "timeout" else None
+            await warnings.set_action(guild.id, action.points, action.action, duration)

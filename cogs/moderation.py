@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -50,12 +51,20 @@ class Moderation(ModuleCog, name="moderation"):
             report_error(exc, source="task", command="tempban_unban_worker")
             return
 
-        for guild_id, user_id, reason in expired:
-            try:
-                await self.bot.moderation.expire_tempban(guild_id, user_id, reason, now)
-            except Exception as exc:
+        if not expired:
+            return
+
+        outcomes = await asyncio.gather(
+            *(
+                self.bot.moderation.expire_tempban(guild_id, user_id, reason, now)
+                for guild_id, user_id, reason in expired
+            ),
+            return_exceptions=True,
+        )
+        for (guild_id, user_id, _reason), outcome in zip(expired, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
                 report_error(
-                    exc,
+                    outcome,
                     source="task",
                     command="tempban_unban_worker",
                     guild_id=guild_id,

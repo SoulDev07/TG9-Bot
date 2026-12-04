@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import discord
@@ -59,8 +60,10 @@ class Cases(ModuleCog, name="cases"):
         if not case:
             raise UserFacingError(f"Case #{case_id} was not found for this server.")
 
-        target = await self.bot.modlog.resolve_user(ctx.guild, case.user_id)
-        mod = await self.bot.modlog.resolve_user(ctx.guild, case.moderator_id)
+        target, mod = await asyncio.gather(
+            self.bot.modlog.resolve_user(ctx.guild, case.user_id),
+            self.bot.modlog.resolve_user(ctx.guild, case.moderator_id),
+        )
 
         await ctx.send(
             view=modlog_case_card(case, user=target, moderator=mod),

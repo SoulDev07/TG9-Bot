@@ -10,25 +10,26 @@ import discord
 from core.embeds import error_embed, success_embed
 from views.base import BaseView
 
+_NAMED_COLORS: dict[str, int] = {
+    "red": 0xE02B2B,
+    "green": 0x42F56C,
+    "blue": 0x5865F2,
+    "yellow": 0xFEE75C,
+    "orange": 0xF59E42,
+    "purple": 0x9B59B6,
+    "dark": 0x2B2D31,
+    "white": 0xFFFFFF,
+    "blurple": 0x5865F2,
+}
+
 
 def parse_color(color_str: str | None) -> int:
     """Parse color string from hex or color names into an integer RGB value."""
     if not color_str:
         return 0x5865F2
     clean = color_str.strip().lower()
-    named_colors = {
-        "red": 0xE02B2B,
-        "green": 0x42F56C,
-        "blue": 0x5865F2,
-        "yellow": 0xFEE75C,
-        "orange": 0xF59E42,
-        "purple": 0x9B59B6,
-        "dark": 0x2B2D31,
-        "white": 0xFFFFFF,
-        "blurple": 0x5865F2,
-    }
-    if clean in named_colors:
-        return named_colors[clean]
+    if clean in _NAMED_COLORS:
+        return _NAMED_COLORS[clean]
     clean_hex = clean.lstrip("#").removeprefix("0x")
     try:
         return int(clean_hex, 16)

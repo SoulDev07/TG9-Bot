@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -152,6 +153,17 @@ class GuildRepository(BaseRepository):
 
     async def get_module_states(self, guild_id: int) -> dict[str, bool]:
         """Fetch the enabled state of every registered module for a guild."""
+        states: dict[str, bool] = {}
+        all_cached = True
+        for spec in MODULES.values():
+            cached: bool | None = await self._cache.get(f"mod:{guild_id}:{spec.name}")
+            if cached is None:
+                all_cached = False
+                break
+            states[spec.name] = cached
+        if all_cached:
+            return states
+
         states = {spec.name: spec.default_enabled for spec in MODULES.values()}
         async with self.db.read() as conn:
             cursor = await conn.execute(
@@ -161,6 +173,8 @@ class GuildRepository(BaseRepository):
             for row in await cursor.fetchall():
                 if row["module"] in states:
                     states[row["module"]] = bool(row["enabled"])
+        for name, enabled in states.items():
+            await self._cache.set(f"mod:{guild_id}:{name}", enabled, ttl=300)
         return states
 
     async def set_module_enabled(self, guild_id: int, module: str, enabled: bool) -> None:
@@ -240,6 +254,17 @@ class GuildRepository(BaseRepository):
 
     async def get_all_roles(self, guild_id: int) -> dict[str, set[int]]:
         """Fetch all configured roles grouped by type for a guild."""
+        cached_result: dict[str, set[int]] = {}
+        all_cached = True
+        for rtype in ROLE_TYPES:
+            cached_roles = await self._cache.get(f"roles:{guild_id}:{rtype}")
+            if cached_roles is None:
+                all_cached = False
+                break
+            cached_result[rtype] = set(cached_roles)
+        if all_cached:
+            return cached_result
+
         async with self.db.read() as conn:
             cursor = await conn.execute(
                 "SELECT role_id, role_type FROM guild_roles WHERE guild_id = ?",
@@ -279,6 +304,51 @@ class GuildRepository(BaseRepository):
                 (guild_id,),
             )
         await self._cache.delete(f"guild_settings:{guild_id}")
+
+    async def reconcile_departures(
+        self, is_present: Callable[[int], bool], when: datetime | None = None
+    ) -> tuple[int, int]:
+        """Batch-reconcile guild departure/rejoin markers in a single transaction."""
+        async with self.db.read() as conn:
+            cursor = await conn.execute("SELECT guild_id, left_at FROM guild_settings")
+            rows = await cursor.fetchall()
+
+        stamp = (when or datetime.now(UTC)).isoformat()
+        to_mark_left: list[tuple[str, int]] = []
+        to_mark_rejoined: list[tuple[int]] = []
+        dirty_guilds: list[int] = []
+
+        for row in rows:
+            gid = row["guild_id"]
+            present = is_present(gid)
+            is_left = row["left_at"] is not None
+            if not present and not is_left:
+                to_mark_left.append((stamp, gid))
+                dirty_guilds.append(gid)
+            elif present and is_left:
+                to_mark_rejoined.append((gid,))
+                dirty_guilds.append(gid)
+
+        if not dirty_guilds:
+            return 0, 0
+
+        async with self.db.write() as conn:
+            if to_mark_left:
+                await conn.executemany(
+                    "UPDATE guild_settings SET left_at = COALESCE(left_at, ?) WHERE guild_id = ?",
+                    to_mark_left,
+                )
+            if to_mark_rejoined:
+                await conn.executemany(
+                    "UPDATE guild_settings SET left_at = NULL"
+                    " WHERE guild_id = ? AND left_at IS NOT NULL",
+                    to_mark_rejoined,
+                )
+
+        for gid in dirty_guilds:
+            await self._cache.delete(f"guild_settings:{gid}")
+
+        return len(to_mark_left), len(to_mark_rejoined)
 
     async def get_guilds_left_before(self, cutoff: datetime) -> list[int]:
         """Return guilds the bot left before ``cutoff`` (due for data deletion)."""

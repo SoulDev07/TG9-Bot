@@ -11,6 +11,7 @@ Events (``bot.dispatch(name, ...)``):
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from typing import TYPE_CHECKING
 
@@ -119,8 +120,10 @@ class ModlogService:
                     discord.NotFound, discord.Forbidden, discord.HTTPException
                 ):
                     message = await channel.fetch_message(case.message_id)
-                    target = await self.resolve_user(guild, case.user_id)
-                    mod = await self.resolve_user(guild, case.moderator_id)
+                    target, mod = await asyncio.gather(
+                        self.resolve_user(guild, case.user_id),
+                        self.resolve_user(guild, case.moderator_id),
+                    )
                     await message.edit(
                         view=modlog_case_card(updated, user=target, moderator=mod),
                         allowed_mentions=NO_MENTIONS,

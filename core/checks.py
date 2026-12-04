@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Callable
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import discord
 from discord.ext.commands import Context, check
@@ -13,6 +14,9 @@ from core.exceptions import MissingRoleOrPermission, UserNotGuildOwner, UserNotO
 
 type CheckDecorator = Callable[[Any], Any]
 """A `commands.check` decorator; the wrapped command type is deliberately left open."""
+
+
+_CTX_PRIVILEGE_CACHE: WeakKeyDictionary[Context, PrivilegeLevel] = WeakKeyDictionary()
 
 
 class PrivilegeLevel(enum.IntEnum):
@@ -27,6 +31,22 @@ class PrivilegeLevel(enum.IntEnum):
     @classmethod
     async def from_ctx(cls, ctx: Context) -> PrivilegeLevel:
         """Resolve the effective PrivilegeLevel of the command invoker."""
+        try:
+            cached = _CTX_PRIVILEGE_CACHE.get(ctx)
+        except TypeError:
+            cached = None
+        if cached is not None:
+            return cached
+
+        level = await cls._resolve_ctx(ctx)
+        try:
+            _CTX_PRIVILEGE_CACHE[ctx] = level
+        except TypeError:
+            pass
+        return level
+
+    @classmethod
+    async def _resolve_ctx(cls, ctx: Context) -> PrivilegeLevel:
         if ctx.bot.config.is_owner(ctx.author.id):
             return cls.BOT_OWNER
 

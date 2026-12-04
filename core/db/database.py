@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -175,6 +176,8 @@ class DatabaseManager:
 
             async with self._writer_lock:
                 if self._writer_conn is not None:
+                    with contextlib.suppress(Exception):
+                        await self._writer_conn.execute("PRAGMA optimize;")
                     await self._writer_conn.close()
                     self._writer_conn = None
 

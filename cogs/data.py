@@ -53,11 +53,9 @@ class Data(commands.Cog, name="data"):
 
     async def reconcile_departures(self) -> None:
         """Catch guilds the bot left (or rejoined) while it was offline."""
-        for guild_id in await self.bot.guild_repo.get_all_guild_ids():
-            if self.bot.get_guild(guild_id) is None:
-                await self.bot.guild_repo.mark_left(guild_id)
-            else:
-                await self.bot.guild_repo.mark_rejoined(guild_id)
+        await self.bot.guild_repo.reconcile_departures(
+            lambda gid: self.bot.get_guild(gid) is not None
+        )
 
     @commands.hybrid_group(
         name="data",

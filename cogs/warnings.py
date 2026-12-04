@@ -158,7 +158,7 @@ class Warnings(ModuleCog, name="warnings"):
             )
             return
 
-        active_points = await self.bot.warning_repo.get_active_points(ctx.guild.id, member.id)
+        active_points = sum(w.points for w in user_warnings if w.is_active)
         view = WarningHistoryPaginationView(
             warnings=user_warnings,
             target_user=member,
