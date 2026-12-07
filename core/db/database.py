@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -21,6 +22,9 @@ _current_writer: ContextVar[aiosqlite.Connection | None] = ContextVar(
 )
 _current_reader: ContextVar[aiosqlite.Connection | None] = ContextVar(
     "_current_reader", default=None
+)
+_post_commit_hooks: ContextVar[list[Callable[[], Any]] | None] = ContextVar(
+    "_post_commit_hooks", default=None
 )
 
 
@@ -125,6 +129,23 @@ class DatabaseManager:
             _current_reader.reset(token)
             await self._reader_pool.put(conn)
 
+    @property
+    def is_in_write_transaction(self) -> bool:
+        """Whether the current coroutine is executing inside an active ``write()`` block."""
+        return _current_writer.get() is not None
+
+    def after_commit(self, callback: Callable[[], Any]) -> None:
+        """Run ``callback`` once the enclosing ``write()`` commits, or immediately if outside one.
+
+        If the enclosing transaction rolls back, queued callbacks are discarded so caches are
+        never poisoned by rolled-back writes.
+        """
+        hooks = _post_commit_hooks.get()
+        if hooks is not None:
+            hooks.append(callback)
+        else:
+            callback()
+
     @asynccontextmanager
     async def write(self) -> AsyncIterator[aiosqlite.Connection]:
         """Run a block as one atomic transaction on the dedicated writer connection.
@@ -142,15 +163,22 @@ class DatabaseManager:
 
         conn = await self._acquire_writer()
         token = _current_writer.set(conn)
+        hooks: list[Callable[[], Any]] = []
+        hooks_token = _post_commit_hooks.set(hooks)
         try:
             yield conn
             await conn.commit()
         except BaseException:
+            hooks.clear()
             await conn.rollback()
             raise
         finally:
+            _post_commit_hooks.reset(hooks_token)
             _current_writer.reset(token)
             await self._release_writer()
+
+        for hook in hooks:
+            hook()
 
     async def initialize(self) -> None:
         """Create database directory, apply tables and indexes, and verify WAL mode."""

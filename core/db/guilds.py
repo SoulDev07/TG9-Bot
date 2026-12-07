@@ -6,8 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from aiocache import SimpleMemoryCache
-
+from core.cache import MISSING, BoundedTTLCache
 from core.db.base import BaseRepository
 from core.db.models import GuildSettings
 from core.modules import MODULES
@@ -40,40 +39,58 @@ class GuildRepository(BaseRepository):
 
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
-        self._cache = SimpleMemoryCache(ttl=300)
+        self._cache: BoundedTTLCache[str, object] = BoundedTTLCache(maxsize=10_000, ttl=300)
 
     async def get_prefix(self, guild_id: int, default: str = "!") -> str:
         """Fetch custom prefix from memory cache or database."""
         cache_key = f"prefix:{guild_id}"
-        cached: str | None = await self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        if not self.db.is_in_write_transaction:
+            cached = self._cache.get_sync(cache_key)
+            if cached is not MISSING:
+                return str(cached)
 
-        settings = await self.get(guild_id)
-        prefix = settings.prefix if settings else default
-        await self._cache.set(cache_key, prefix, ttl=600)
-        return prefix
+        async def _load() -> str:
+            settings = await self.get(guild_id)
+            return settings.prefix if settings else default
+
+        return str(
+            await self._cache.get_or_load(
+                cache_key,
+                _load,
+                ttl=600,
+                bypass_cache=self.db.is_in_write_transaction,
+            )
+        )
 
     async def get(self, guild_id: int) -> GuildSettings | None:
         """Fetch settings for a guild, or return None if unconfigured."""
         cache_key = f"guild_settings:{guild_id}"
-        cached: GuildSettings | None = await self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        bypass = self.db.is_in_write_transaction
+        if not bypass:
+            cached = self._cache.get_sync(cache_key)
+            if cached is not MISSING:
+                return cached  # type: ignore[no-any-return]
 
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                "SELECT * FROM guild_settings WHERE guild_id = ?",
-                (guild_id,),
-            )
-            row = await cursor.fetchone()
-        if not row:
-            return None
+        async def _load() -> GuildSettings | None:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    "SELECT * FROM guild_settings WHERE guild_id = ?",
+                    (guild_id,),
+                )
+                row = await cursor.fetchone()
+            if not row:
+                return None
+            settings = GuildSettings.model_validate(dict(row))
+            if not bypass:
+                self._cache.set_sync(f"prefix:{guild_id}", settings.prefix, ttl=600)
+            return settings
 
-        settings = GuildSettings.model_validate(dict(row))
-        await self._cache.set(cache_key, settings, ttl=300)
-        await self._cache.set(f"prefix:{guild_id}", settings.prefix, ttl=600)
-        return settings
+        return await self._cache.get_or_load(  # type: ignore[return-value]
+            cache_key,
+            _load,
+            ttl=300,
+            bypass_cache=bypass,
+        )
 
     async def get_or_create(self, guild_id: int, default_prefix: str = "!") -> GuildSettings:
         """Fetch guild settings, or provision default records if first time seen."""
@@ -98,6 +115,7 @@ class GuildRepository(BaseRepository):
                     """,
                     (guild_id, spec.name, int(spec.default_enabled)),
                 )
+            self.db.after_commit(lambda: self._cache.delete_sync(f"guild_settings:{guild_id}"))
 
         created = await self.get(guild_id)
         assert created is not None
@@ -112,12 +130,15 @@ class GuildRepository(BaseRepository):
                 f"UPDATE guild_settings SET {column} = ?, updated_at = ? WHERE guild_id = ?",
                 (value, now_iso, guild_id),
             )
-        await self._cache.delete(f"guild_settings:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"guild_settings:{guild_id}"))
 
     async def update_prefix(self, guild_id: int, prefix: str) -> None:
         """Update the custom prefix for a guild."""
-        await self._update_settings_column(guild_id, "prefix", prefix)
-        await self._cache.set(f"prefix:{guild_id}", prefix, ttl=600)
+        async with self.db.write():
+            await self._update_settings_column(guild_id, "prefix", prefix)
+            self.db.after_commit(
+                lambda: self._cache.set_sync(f"prefix:{guild_id}", prefix, ttl=600)
+            )
 
     async def set_modlog_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Set or clear the designated moderation audit log channel."""
@@ -135,34 +156,40 @@ class GuildRepository(BaseRepository):
         """Check whether a specific feature module is enabled in a guild."""
         name = module.lower()
         cache_key = f"mod:{guild_id}:{name}"
-        cached: bool | None = await self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        bypass = self.db.is_in_write_transaction
+        if not bypass:
+            cached = self._cache.get_sync(cache_key)
+            if cached is not MISSING:
+                return bool(cached)
 
         spec = MODULES.get(name)
         default = spec.default_enabled if spec else True
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                "SELECT enabled FROM guild_modules WHERE guild_id = ? AND module = ?",
-                (guild_id, name),
-            )
-            row = await cursor.fetchone()
-        enabled = bool(row["enabled"]) if row is not None else default
-        await self._cache.set(cache_key, enabled, ttl=300)
-        return enabled
+
+        async def _load() -> bool:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    "SELECT enabled FROM guild_modules WHERE guild_id = ? AND module = ?",
+                    (guild_id, name),
+                )
+                row = await cursor.fetchone()
+            return bool(row["enabled"]) if row is not None else default
+
+        return bool(await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass))
 
     async def get_module_states(self, guild_id: int) -> dict[str, bool]:
         """Fetch the enabled state of every registered module for a guild."""
-        states: dict[str, bool] = {}
-        all_cached = True
-        for spec in MODULES.values():
-            cached: bool | None = await self._cache.get(f"mod:{guild_id}:{spec.name}")
-            if cached is None:
-                all_cached = False
-                break
-            states[spec.name] = cached
-        if all_cached:
-            return states
+        bypass = self.db.is_in_write_transaction
+        if not bypass:
+            states: dict[str, bool] = {}
+            all_cached = True
+            for spec in MODULES.values():
+                cached = self._cache.get_sync(f"mod:{guild_id}:{spec.name}")
+                if cached is MISSING:
+                    all_cached = False
+                    break
+                states[spec.name] = bool(cached)
+            if all_cached:
+                return states
 
         states = {spec.name: spec.default_enabled for spec in MODULES.values()}
         async with self.db.read() as conn:
@@ -173,8 +200,9 @@ class GuildRepository(BaseRepository):
             for row in await cursor.fetchall():
                 if row["module"] in states:
                     states[row["module"]] = bool(row["enabled"])
-        for name, enabled in states.items():
-            await self._cache.set(f"mod:{guild_id}:{name}", enabled, ttl=300)
+        if not bypass:
+            for name, enabled in states.items():
+                self._cache.set_sync(f"mod:{guild_id}:{name}", enabled, ttl=300)
         return states
 
     async def set_module_enabled(self, guild_id: int, module: str, enabled: bool) -> None:
@@ -182,8 +210,8 @@ class GuildRepository(BaseRepository):
         name = module.lower()
         if name not in MODULES:
             raise ValueError(f"Unknown module: {module}")
-        await self.get_or_create(guild_id)
         async with self.db.write() as conn:
+            await self.get_or_create(guild_id)
             await conn.execute(
                 """
                 INSERT INTO guild_modules (guild_id, module, enabled)
@@ -192,14 +220,15 @@ class GuildRepository(BaseRepository):
                 """,
                 (guild_id, name, int(enabled)),
             )
-        await self._cache.set(f"mod:{guild_id}:{name}", enabled, ttl=300)
+            self.db.after_commit(
+                lambda: self._cache.set_sync(f"mod:{guild_id}:{name}", enabled, ttl=300)
+            )
 
     async def add_role(self, guild_id: int, role_id: int, role_type: str) -> None:
         """Assign an administrative, moderator or self-assignable role to a guild."""
         normalized_type = role_type.lower()
-        await self.get_or_create(guild_id)
-
         async with self.db.write() as conn:
+            await self.get_or_create(guild_id)
             await conn.execute(
                 """
                 INSERT OR IGNORE INTO guild_roles (guild_id, role_id, role_type)
@@ -207,8 +236,9 @@ class GuildRepository(BaseRepository):
                 """,
                 (guild_id, role_id, normalized_type),
             )
-
-        await self._cache.delete(f"roles:{guild_id}:{normalized_type}")
+            self.db.after_commit(
+                lambda: self._cache.delete_sync(f"roles:{guild_id}:{normalized_type}")
+            )
 
     async def remove_role(self, guild_id: int, role_id: int, role_type: str) -> bool:
         """Remove a configured role."""
@@ -222,48 +252,59 @@ class GuildRepository(BaseRepository):
                 (guild_id, role_id, normalized_type),
             )
             removed = cursor.rowcount > 0
-
-        if removed:
-            await self._cache.delete(f"roles:{guild_id}:{normalized_type}")
+            if removed:
+                self.db.after_commit(
+                    lambda: self._cache.delete_sync(f"roles:{guild_id}:{normalized_type}")
+                )
         return removed
+
+    async def _get_roles_frozen(self, guild_id: int, role_type: str) -> frozenset[int]:
+        normalized_type = role_type.lower()
+        cache_key = f"roles:{guild_id}:{normalized_type}"
+        bypass = self.db.is_in_write_transaction
+        if not bypass:
+            cached = self._cache.get_sync(cache_key)
+            if cached is not MISSING:
+                return cached  # type: ignore[no-any-return]
+
+        async def _load() -> frozenset[int]:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    "SELECT role_id FROM guild_roles WHERE guild_id = ? AND role_type = ?",
+                    (guild_id, normalized_type),
+                )
+                rows = await cursor.fetchall()
+            return frozenset(row["role_id"] for row in rows)
+
+        return await self._cache.get_or_load(  # type: ignore[return-value]
+            cache_key, _load, ttl=300, bypass_cache=bypass
+        )
 
     async def get_roles(self, guild_id: int, role_type: str) -> set[int]:
         """Fetch all configured role IDs for a role type in a guild."""
-        normalized_type = role_type.lower()
-        cache_key = f"roles:{guild_id}:{normalized_type}"
-        cached_roles = await self._cache.get(cache_key)
-        if cached_roles is not None:
-            return set(cached_roles)
-
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                "SELECT role_id FROM guild_roles WHERE guild_id = ? AND role_type = ?",
-                (guild_id, normalized_type),
-            )
-            rows = await cursor.fetchall()
-        role_ids = {row["role_id"] for row in rows}
-        await self._cache.set(cache_key, role_ids, ttl=300)
-        return set(role_ids)
+        return set(await self._get_roles_frozen(guild_id, role_type))
 
     async def has_role_type(self, member: discord.Member, role_type: str) -> bool:
         """Check if a guild member has any configured role matching the role type."""
-        configured_roles = await self.get_roles(member.guild.id, role_type)
+        configured_roles = await self._get_roles_frozen(member.guild.id, role_type)
         if not configured_roles:
             return False
         return any(role.id in configured_roles for role in member.roles)
 
     async def get_all_roles(self, guild_id: int) -> dict[str, set[int]]:
         """Fetch all configured roles grouped by type for a guild."""
-        cached_result: dict[str, set[int]] = {}
-        all_cached = True
-        for rtype in ROLE_TYPES:
-            cached_roles = await self._cache.get(f"roles:{guild_id}:{rtype}")
-            if cached_roles is None:
-                all_cached = False
-                break
-            cached_result[rtype] = set(cached_roles)
-        if all_cached:
-            return cached_result
+        bypass = self.db.is_in_write_transaction
+        if not bypass:
+            cached_result: dict[str, set[int]] = {}
+            all_cached = True
+            for rtype in ROLE_TYPES:
+                cached_roles = self._cache.get_sync(f"roles:{guild_id}:{rtype}")
+                if cached_roles is MISSING:
+                    all_cached = False
+                    break
+                cached_result[rtype] = set(cached_roles)
+            if all_cached:
+                return cached_result
 
         async with self.db.read() as conn:
             cursor = await conn.execute(
@@ -276,8 +317,9 @@ class GuildRepository(BaseRepository):
         for row in rows:
             result.setdefault(row["role_type"].lower(), set()).add(row["role_id"])
 
-        for rtype, rids in result.items():
-            await self._cache.set(f"roles:{guild_id}:{rtype}", set(rids), ttl=300)
+        if not bypass:
+            for rtype, rids in result.items():
+                self._cache.set_sync(f"roles:{guild_id}:{rtype}", frozenset(rids), ttl=300)
         return result
 
     async def get_all_guild_ids(self) -> list[int]:
@@ -294,7 +336,7 @@ class GuildRepository(BaseRepository):
                 "UPDATE guild_settings SET left_at = COALESCE(left_at, ?) WHERE guild_id = ?",
                 (stamp, guild_id),
             )
-        await self._cache.delete(f"guild_settings:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"guild_settings:{guild_id}"))
 
     async def mark_rejoined(self, guild_id: int) -> None:
         """Clear the departure marker when the bot is (back) in a guild."""
@@ -303,7 +345,7 @@ class GuildRepository(BaseRepository):
                 "UPDATE guild_settings SET left_at = NULL WHERE guild_id = ? AND left_at IS NOT NULL",
                 (guild_id,),
             )
-        await self._cache.delete(f"guild_settings:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"guild_settings:{guild_id}"))
 
     async def reconcile_departures(
         self, is_present: Callable[[int], bool], when: datetime | None = None
@@ -332,6 +374,10 @@ class GuildRepository(BaseRepository):
         if not dirty_guilds:
             return 0, 0
 
+        def _invalidate_dirty() -> None:
+            for gid in dirty_guilds:
+                self._cache.delete_sync(f"guild_settings:{gid}")
+
         async with self.db.write() as conn:
             if to_mark_left:
                 await conn.executemany(
@@ -344,9 +390,7 @@ class GuildRepository(BaseRepository):
                     " WHERE guild_id = ? AND left_at IS NOT NULL",
                     to_mark_rejoined,
                 )
-
-        for gid in dirty_guilds:
-            await self._cache.delete(f"guild_settings:{gid}")
+            self.db.after_commit(_invalidate_dirty)
 
         return len(to_mark_left), len(to_mark_rejoined)
 
@@ -361,13 +405,16 @@ class GuildRepository(BaseRepository):
 
     async def delete_guild_data(self, guild_id: int) -> None:
         """Permanently delete every row this bot stores for a guild, in one transaction."""
+
+        def _invalidate() -> None:
+            self._cache.delete_sync(f"guild_settings:{guild_id}")
+            self._cache.delete_sync(f"prefix:{guild_id}")
+            for name in MODULES:
+                self._cache.delete_sync(f"mod:{guild_id}:{name}")
+            for role_type in ROLE_TYPES:
+                self._cache.delete_sync(f"roles:{guild_id}:{role_type}")
+
         async with self.db.write() as conn:
             for table in _GUILD_SCOPED_TABLES:
                 await conn.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
-
-        await self._cache.delete(f"guild_settings:{guild_id}")
-        await self._cache.delete(f"prefix:{guild_id}")
-        for name in MODULES:
-            await self._cache.delete(f"mod:{guild_id}:{name}")
-        for role_type in ROLE_TYPES:
-            await self._cache.delete(f"roles:{guild_id}:{role_type}")
+            self.db.after_commit(_invalidate)

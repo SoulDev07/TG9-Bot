@@ -368,4 +368,3 @@ class TestHelpMenuView:
         await select.callback(inter)
 
         await view.on_timeout()
-

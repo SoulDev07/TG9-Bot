@@ -321,4 +321,3 @@ async def test_status_repository_flow(db: DatabaseManager) -> None:
     assert await repo.remove("one") is True
     assert await repo.remove("one") is False
     assert await repo.get_all() == ["two", "three"]
-

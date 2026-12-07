@@ -148,4 +148,3 @@ async def test_nested_write_joins_the_outer_transaction(
 
     async with db_manager.read() as conn:
         assert await (await conn.execute("SELECT 1 FROM bot_statuses")).fetchone() is None
-

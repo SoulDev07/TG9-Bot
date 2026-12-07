@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import aiosqlite
-from aiocache import SimpleMemoryCache
 
+from core.cache import BoundedTTLCache
 from core.db.base import BaseRepository
 from core.db.models import (
     EscalationAction,
@@ -46,7 +46,7 @@ class WarningRepository(BaseRepository):
 
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
-        self._cache = SimpleMemoryCache()
+        self._cache: BoundedTTLCache[str, object] = BoundedTTLCache(maxsize=10_000, ttl=300)
 
     @staticmethod
     async def _is_customized(conn: aiosqlite.Connection, guild_id: int, flag: str) -> bool:
@@ -88,28 +88,29 @@ class WarningRepository(BaseRepository):
     async def invalidate_guild(self, guild_id: int) -> None:
         """Drop every cached entry for a guild (used after its data is deleted)."""
         for prefix in ("warn_settings", "warn_actions", "warn_reasons"):
-            await self._cache.delete(f"{prefix}:{guild_id}")
+            self._cache.delete_sync(f"{prefix}:{guild_id}")
 
     async def get_settings(self, guild_id: int) -> WarningSettings:
         """Fetch warning settings for a guild or return default configuration."""
         cache_key = f"warn_settings:{guild_id}"
-        cached: WarningSettings | None = await self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        bypass = self.db.is_in_write_transaction
 
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                "SELECT guild_id, decay_days FROM warning_settings WHERE guild_id = ?",
-                (guild_id,),
+        async def _load() -> WarningSettings:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    "SELECT guild_id, decay_days FROM warning_settings WHERE guild_id = ?",
+                    (guild_id,),
+                )
+                row = await cursor.fetchone()
+            return (
+                WarningSettings.model_validate(dict(row))
+                if row
+                else WarningSettings(guild_id=guild_id, decay_days=30)
             )
-            row = await cursor.fetchone()
-        settings = (
-            WarningSettings.model_validate(dict(row))
-            if row
-            else WarningSettings(guild_id=guild_id, decay_days=30)
+
+        return await self._cache.get_or_load(  # type: ignore[return-value]
+            cache_key, _load, ttl=300, bypass_cache=bypass
         )
-        await self._cache.set(cache_key, settings, ttl=300)
-        return settings
 
     async def set_decay(self, guild_id: int, decay_days: int) -> None:
         """Configure warning points decay days for a guild (0 disables decay)."""
@@ -123,32 +124,30 @@ class WarningRepository(BaseRepository):
                 """,
                 (guild_id, max(0, decay_days)),
             )
-        await self._cache.delete(f"warn_settings:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"warn_settings:{guild_id}"))
 
     async def get_actions(self, guild_id: int) -> list[WarningAction]:
         """Fetch configured escalation actions ordered by point threshold ascending."""
         cache_key = f"warn_actions:{guild_id}"
-        cached: list[WarningAction] | None = await self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        bypass = self.db.is_in_write_transaction
 
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                """
-                SELECT guild_id, points, action, duration_seconds
-                FROM warning_actions
-                WHERE guild_id = ?
-                ORDER BY points ASC
-                """,
-                (guild_id,),
-            )
-            rows = await cursor.fetchall()
-            customized = await self._is_customized(conn, guild_id, "actions_customized")
+        async def _load() -> tuple[WarningAction, ...]:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    """
+                    SELECT guild_id, points, action, duration_seconds
+                    FROM warning_actions
+                    WHERE guild_id = ?
+                    ORDER BY points ASC
+                    """,
+                    (guild_id,),
+                )
+                rows = await cursor.fetchall()
+                customized = await self._is_customized(conn, guild_id, "actions_customized")
 
-        if customized:
-            actions = [WarningAction.model_validate(dict(row)) for row in rows]
-        else:
-            actions = [
+            if customized:
+                return tuple(WarningAction.model_validate(dict(row)) for row in rows)
+            return tuple(
                 WarningAction(
                     guild_id=guild_id,
                     points=points,
@@ -156,10 +155,10 @@ class WarningRepository(BaseRepository):
                     duration_seconds=duration,
                 )
                 for points, action, duration in DEFAULT_ACTIONS
-            ]
+            )
 
-        await self._cache.set(cache_key, actions, ttl=300)
-        return actions
+        actions = await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
+        return list(cast("tuple[WarningAction, ...]", actions))
 
     async def set_action(
         self,
@@ -182,7 +181,7 @@ class WarningRepository(BaseRepository):
                 """,
                 (guild_id, points, validated.value, duration_seconds),
             )
-        await self._cache.delete(f"warn_actions:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"warn_actions:{guild_id}"))
 
     async def delete_action(self, guild_id: int, points: int) -> bool:
         """Remove an escalation rule threshold."""
@@ -193,40 +192,37 @@ class WarningRepository(BaseRepository):
                 (guild_id, points),
             )
             removed = cursor.rowcount > 0
-
-        await self._cache.delete(f"warn_actions:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"warn_actions:{guild_id}"))
         return removed
 
     async def get_reasons(self, guild_id: int) -> list[WarningReason]:
         """Fetch configured warning reasons with point weights."""
         cache_key = f"warn_reasons:{guild_id}"
-        cached: list[WarningReason] | None = await self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        bypass = self.db.is_in_write_transaction
 
-        async with self.db.read() as conn:
-            cursor = await conn.execute(
-                """
-                SELECT guild_id, name, points, description
-                FROM warning_reasons
-                WHERE guild_id = ?
-                ORDER BY points ASC, name ASC
-                """,
-                (guild_id,),
-            )
-            rows = await cursor.fetchall()
-            customized = await self._is_customized(conn, guild_id, "reasons_customized")
+        async def _load() -> tuple[WarningReason, ...]:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    """
+                    SELECT guild_id, name, points, description
+                    FROM warning_reasons
+                    WHERE guild_id = ?
+                    ORDER BY points ASC, name ASC
+                    """,
+                    (guild_id,),
+                )
+                rows = await cursor.fetchall()
+                customized = await self._is_customized(conn, guild_id, "reasons_customized")
 
-        if customized:
-            reasons = [WarningReason.model_validate(dict(row)) for row in rows]
-        else:
-            reasons = [
+            if customized:
+                return tuple(WarningReason.model_validate(dict(row)) for row in rows)
+            return tuple(
                 WarningReason(guild_id=guild_id, name=name, points=points, description=description)
                 for name, points, description in DEFAULT_REASONS
-            ]
+            )
 
-        await self._cache.set(cache_key, reasons, ttl=300)
-        return reasons
+        reasons = await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
+        return list(cast("tuple[WarningReason, ...]", reasons))
 
     async def get_reason(self, guild_id: int, name: str) -> WarningReason | None:
         """Find a warning reason by name for a guild."""
@@ -256,7 +252,7 @@ class WarningRepository(BaseRepository):
                 """,
                 (guild_id, name.strip().lower(), max(1, points), description),
             )
-        await self._cache.delete(f"warn_reasons:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"warn_reasons:{guild_id}"))
 
     async def delete_reason(self, guild_id: int, name: str) -> bool:
         """Delete a configured warning reason preset."""
@@ -267,8 +263,7 @@ class WarningRepository(BaseRepository):
                 (guild_id, name.strip()),
             )
             removed = cursor.rowcount > 0
-
-        await self._cache.delete(f"warn_reasons:{guild_id}")
+            self.db.after_commit(lambda: self._cache.delete_sync(f"warn_reasons:{guild_id}"))
         return removed
 
     async def create_warning(

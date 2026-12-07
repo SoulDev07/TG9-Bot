@@ -53,7 +53,6 @@ class TestClassification:
         assert embed is not None
         assert (embed.title, embed.description) == ("Denied", "Nope.")
 
-
     def test_unexpected_errors_are_not_classified(self) -> None:
         assert expected_error_embed(ValueError("bug")) is None
         assert expected_error_embed(KeyError("bug")) is None
