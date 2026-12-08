@@ -32,8 +32,10 @@ from core.mentions import SAFE_MENTIONS
 from core.prefix import dynamic_prefix_resolver
 from core.tree import BotCommandTree
 from core.version import VERSION
+from services.auditlog import AuditLogService
 from services.moderation import ModerationService
 from services.modlog import ModlogService
+from views.onboarding import GuildOnboardingView, build_onboarding_embed
 
 if TYPE_CHECKING:
     from discord import app_commands
@@ -77,6 +79,7 @@ class Tg9Bot(commands.Bot):
         self.status_repo = StatusRepository(self.db)
 
         self.modlog = ModlogService(self)
+        self.auditlog = AuditLogService(self)
         self.moderation = ModerationService(self)
 
     async def load_cogs(self) -> None:
@@ -125,6 +128,7 @@ class Tg9Bot(commands.Bot):
         await self.db.initialize()
         await self.status_repo.seed(self.config.statuses)
         await self.blacklist_repo.warm_cache()
+        self.add_view(GuildOnboardingView())
         await self.load_cogs()
 
         if not self.status_task.is_running():
@@ -144,7 +148,7 @@ class Tg9Bot(commands.Bot):
         logger.info("guild_data_deleted", guild_id=guild_id)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
-        """Provision default settings when joining a new server."""
+        """Provision default settings and post an onboarding card when joining a server."""
         settings = await self.guild_repo.get_or_create(
             guild.id,
             default_prefix=self.config.prefix,
@@ -157,6 +161,16 @@ class Tg9Bot(commands.Bot):
             member_count=guild.member_count,
             prefix=settings.prefix,
         )
+
+        channel = guild.system_channel
+        if isinstance(channel, discord.TextChannel):
+            perms = channel.permissions_for(guild.me)
+            if perms.send_messages and perms.embed_links:
+                with contextlib.suppress(discord.HTTPException):
+                    await channel.send(
+                        embed=build_onboarding_embed(guild, settings.prefix),
+                        view=GuildOnboardingView(),
+                    )
 
     async def on_guild_remove(self, guild: discord.Guild) -> None:
         """Start the data-retention clock when the bot leaves a guild."""

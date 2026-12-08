@@ -55,6 +55,7 @@ class GuildSettings(_Model):
     guild_id: int
     prefix: str = "!"
     modlog_channel_id: int | None = None
+    auditlog_channel_id: int | None = None
     welcome_channel_id: int | None = None
     welcome_message: str | None = None
     left_at: datetime | None = None

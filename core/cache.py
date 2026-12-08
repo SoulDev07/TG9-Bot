@@ -28,7 +28,7 @@ class BoundedTTLCache[K, V]:
         self._maxsize = maxsize
         self._default_ttl = ttl
         self._data: OrderedDict[K, tuple[V, float]] = OrderedDict()
-        self._inflight: dict[K, asyncio.Future[V]] = {}
+        self._inflight: dict[K, asyncio.Future[Any]] = {}
 
     def get_sync(self, key: K, default: Any = MISSING) -> Any:
         """Return the cached value if present and unexpired, else ``default``."""
@@ -78,14 +78,14 @@ class BoundedTTLCache[K, V]:
         """Async-compatible clear."""
         self.clear_sync()
 
-    async def get_or_load(
+    async def get_or_load[T](
         self,
         key: K,
-        loader: Callable[[], Awaitable[V]],
+        loader: Callable[[], Awaitable[T]],
         *,
         ttl: float | None = None,
         bypass_cache: bool = False,
-    ) -> V:
+    ) -> T:
         """Return cached value or coalesce concurrent misses into a single ``loader()`` call.
 
         When ``bypass_cache`` is True (e.g. inside an uncommitted write transaction), ``loader()``
@@ -103,7 +103,7 @@ class BoundedTTLCache[K, V]:
             return await asyncio.shield(inflight)
 
         loop = asyncio.get_running_loop()
-        future: asyncio.Future[V] = loop.create_future()
+        future: asyncio.Future[T] = loop.create_future()
         self._inflight[key] = future
         try:
             value = await loader()
@@ -113,7 +113,7 @@ class BoundedTTLCache[K, V]:
                 future.set_exception(exc)
             raise
         self._inflight.pop(key, None)
-        self.set_sync(key, value, ttl=ttl)
+        self.set_sync(key, value, ttl=ttl)  # type: ignore[arg-type]
         if not future.done():
             future.set_result(value)
         return value

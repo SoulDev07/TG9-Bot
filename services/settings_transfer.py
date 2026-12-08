@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 import discord
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.auditlog import AUDITLOG_EVENTS
 from core.modules import MODULES
 from core.version import VERSION
 
@@ -71,9 +72,11 @@ class SettingsDocument(BaseModel):
     bot_version: str = ""
     prefix: str = Field(min_length=1, max_length=MAX_PREFIX_LENGTH)
     modlog_channel: Ref | None = None
+    auditlog_channel: Ref | None = None
     welcome_channel: Ref | None = None
     welcome_message: str | None = Field(default=None, max_length=MAX_WELCOME_LENGTH)
     modules: dict[str, bool] = Field(default_factory=dict)
+    auditlog_events: dict[str, bool] = Field(default_factory=dict)
     roles: dict[str, list[Ref]] = Field(default_factory=dict)
     warnings: WarningsDoc = Field(default_factory=WarningsDoc)
 
@@ -84,9 +87,11 @@ class ImportPlan:
 
     prefix: str
     modlog_channel_id: int | None
+    auditlog_channel_id: int | None
     welcome_channel_id: int | None
     welcome_message: str | None
     modules: dict[str, bool]
+    auditlog_events: dict[str, bool]
     roles: dict[str, set[int]]
     warnings: WarningsDoc
     skipped: list[str] = field(default_factory=list)
@@ -98,6 +103,7 @@ class ImportPlan:
         lines = [
             f"**Prefix:** `{self.prefix}`",
             f"**Modlog channel:** {_channel(self.modlog_channel_id)}",
+            f"**Audit log channel:** {_channel(self.auditlog_channel_id)}",
             f"**Welcome channel:** {_channel(self.welcome_channel_id)}",
             f"**Welcome message:** {'custom' if self.welcome_message else 'default'}",
             f"**Modules on:** {', '.join(enabled) or 'none'}",
@@ -122,6 +128,7 @@ async def export_settings(bot: Tg9Bot, guild: discord.Guild) -> bytes:
     """Serialise the server's configuration as UTF-8 JSON."""
     settings = await bot.guild_repo.get_or_create(guild.id, default_prefix=bot.config.prefix)
     modules = await bot.guild_repo.get_module_states(guild.id)
+    auditlog_events = await bot.guild_repo.get_auditlog_events(guild.id)
     role_ids = await bot.guild_repo.get_all_roles(guild.id)
     decay = await bot.warning_repo.get_settings(guild.id)
     reasons = await bot.warning_repo.get_reasons(guild.id)
@@ -146,9 +153,11 @@ async def export_settings(bot: Tg9Bot, guild: discord.Guild) -> bytes:
         bot_version=VERSION,
         prefix=settings.prefix,
         modlog_channel=ref("channel", settings.modlog_channel_id),
+        auditlog_channel=ref("channel", settings.auditlog_channel_id),
         welcome_channel=ref("channel", settings.welcome_channel_id),
         welcome_message=settings.welcome_message,
         modules=modules,
+        auditlog_events=auditlog_events,
         roles=roles,
         warnings=WarningsDoc(
             decay_days=decay.decay_days,
@@ -228,12 +237,17 @@ def plan_import(guild: discord.Guild, document: SettingsDocument) -> ImportPlan:
         }
         roles[role_type] = resolved
 
+    auditlog_events = {
+        key: on for key, on in document.auditlog_events.items() if key in AUDITLOG_EVENTS
+    }
     return ImportPlan(
         prefix=document.prefix.strip(),
         modlog_channel_id=_resolve_channel(guild, document.modlog_channel, "modlog", skipped),
+        auditlog_channel_id=_resolve_channel(guild, document.auditlog_channel, "auditlog", skipped),
         welcome_channel_id=_resolve_channel(guild, document.welcome_channel, "welcome", skipped),
         welcome_message=document.welcome_message,
         modules=modules,
+        auditlog_events=auditlog_events,
         roles=roles,
         warnings=document.warnings,
         skipped=skipped,
@@ -249,10 +263,13 @@ async def apply_plan(bot: Tg9Bot, guild: discord.Guild, plan: ImportPlan) -> Non
         await guilds.get_or_create(guild.id, default_prefix=bot.config.prefix)
         await guilds.update_prefix(guild.id, plan.prefix)
         await guilds.set_modlog_channel(guild.id, plan.modlog_channel_id)
+        await guilds.set_auditlog_channel(guild.id, plan.auditlog_channel_id)
         await guilds.set_welcome_channel(guild.id, plan.welcome_channel_id)
         await guilds.set_welcome_message(guild.id, plan.welcome_message)
         for name, enabled in plan.modules.items():
             await guilds.set_module_enabled(guild.id, name, enabled)
+        if plan.auditlog_events:
+            await guilds.set_all_auditlog_events(guild.id, plan.auditlog_events)
 
         current = await guilds.get_all_roles(guild.id)
         for role_type in ROLE_TYPES:

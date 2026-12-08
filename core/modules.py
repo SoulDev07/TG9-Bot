@@ -32,6 +32,7 @@ MODULES: dict[str, ModuleSpec] = {
         ModuleSpec("selfroles", "Self Roles", "Member-assignable role menus", "🎭"),
         ModuleSpec("warnings", "Warnings", "Warning points, decay and auto-escalation", "⚠️"),
         ModuleSpec("cases", "Cases", "Moderation case lookup and editing", "🗂️"),
+        ModuleSpec("auditlog", "Audit Log", "Passive server event logging", "📜"),
         ModuleSpec("cleanup", "Cleanup", "Message purge suite", "🧹"),
         ModuleSpec("reminders", "Reminders", "Personal and recurring reminders", "⏰"),
         ModuleSpec("welcome", "Welcome", "Greet new members in a channel", "👋"),

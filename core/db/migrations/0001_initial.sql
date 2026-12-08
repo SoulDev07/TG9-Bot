@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS guild_settings (
     guild_id INTEGER PRIMARY KEY,
     prefix TEXT NOT NULL DEFAULT '!',
     modlog_channel_id INTEGER,
+    auditlog_channel_id INTEGER,
     welcome_channel_id INTEGER,
     welcome_message TEXT,
     left_at TEXT,
@@ -16,6 +17,14 @@ CREATE TABLE IF NOT EXISTS guild_modules (
     module TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     PRIMARY KEY (guild_id, module),
+    FOREIGN KEY (guild_id) REFERENCES guild_settings(guild_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS guild_auditlog_events (
+    guild_id INTEGER NOT NULL,
+    event_key TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    PRIMARY KEY (guild_id, event_key),
     FOREIGN KEY (guild_id) REFERENCES guild_settings(guild_id) ON DELETE CASCADE
 );
 

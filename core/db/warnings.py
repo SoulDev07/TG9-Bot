@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 
@@ -46,7 +46,7 @@ class WarningRepository(BaseRepository):
 
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
-        self._cache: BoundedTTLCache[str, object] = BoundedTTLCache(maxsize=10_000, ttl=300)
+        self._cache: BoundedTTLCache[str, Any] = BoundedTTLCache(maxsize=10_000, ttl=300)
 
     @staticmethod
     async def _is_customized(conn: aiosqlite.Connection, guild_id: int, flag: str) -> bool:
@@ -108,9 +108,7 @@ class WarningRepository(BaseRepository):
                 else WarningSettings(guild_id=guild_id, decay_days=30)
             )
 
-        return await self._cache.get_or_load(  # type: ignore[return-value]
-            cache_key, _load, ttl=300, bypass_cache=bypass
-        )
+        return await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
 
     async def set_decay(self, guild_id: int, decay_days: int) -> None:
         """Configure warning points decay days for a guild (0 disables decay)."""
@@ -158,7 +156,7 @@ class WarningRepository(BaseRepository):
             )
 
         actions = await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
-        return list(cast("tuple[WarningAction, ...]", actions))
+        return list(actions)
 
     async def set_action(
         self,
@@ -222,7 +220,7 @@ class WarningRepository(BaseRepository):
             )
 
         reasons = await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
-        return list(cast("tuple[WarningReason, ...]", reasons))
+        return list(reasons)
 
     async def get_reason(self, guild_id: int, name: str) -> WarningReason | None:
         """Find a warning reason by name for a guild."""

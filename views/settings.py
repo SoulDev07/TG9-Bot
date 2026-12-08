@@ -118,6 +118,11 @@ class SettingsDashboardView(BaseView):
             if settings and settings.welcome_channel_id
             else None
         )
+        auditlog_channel = (
+            self.guild.get_channel(settings.auditlog_channel_id)
+            if settings and settings.auditlog_channel_id
+            else None
+        )
 
         module_lines = [
             f"{spec.emoji} **{spec.label}**: "
@@ -138,6 +143,11 @@ class SettingsDashboardView(BaseView):
                 (
                     "Welcome Channel",
                     welcome_channel.mention if welcome_channel else "None",
+                    True,
+                ),
+                (
+                    "Audit Log Channel",
+                    auditlog_channel.mention if auditlog_channel else "None",
                     True,
                 ),
                 ("Administrator Roles", self._role_mentions(roles.get("admin", set())), False),

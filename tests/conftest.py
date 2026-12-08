@@ -20,6 +20,7 @@ from core.db import (
     TempBanRepository,
     WarningRepository,
 )
+from services.auditlog import AuditLogService
 from services.moderation import ModerationService
 from services.modlog import CASE_EVENT, EMBED_EVENT, ModlogService
 from tests.helpers import (
@@ -59,6 +60,7 @@ def bot(db: DatabaseManager) -> SimpleNamespace:
         get_guild=lambda guild_id: None,
     )
     fake.modlog = ModlogService(fake)  # type: ignore[arg-type]
+    fake.auditlog = AuditLogService(fake)  # type: ignore[arg-type]
     fake.moderation = ModerationService(fake)  # type: ignore[arg-type]
 
     def dispatch(event: str, guild: object, *args: object) -> None:

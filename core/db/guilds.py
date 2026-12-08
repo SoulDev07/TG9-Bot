@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from core.auditlog import AUDITLOG_EVENTS
 from core.cache import MISSING, BoundedTTLCache
 from core.db.base import BaseRepository
 from core.db.models import GuildSettings
@@ -39,7 +40,7 @@ class GuildRepository(BaseRepository):
 
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__(db)
-        self._cache: BoundedTTLCache[str, object] = BoundedTTLCache(maxsize=10_000, ttl=300)
+        self._cache: BoundedTTLCache[str, Any] = BoundedTTLCache(maxsize=10_000, ttl=300)
 
     async def get_prefix(self, guild_id: int, default: str = "!") -> str:
         """Fetch custom prefix from memory cache or database."""
@@ -85,7 +86,7 @@ class GuildRepository(BaseRepository):
                 self._cache.set_sync(f"prefix:{guild_id}", settings.prefix, ttl=600)
             return settings
 
-        return await self._cache.get_or_load(  # type: ignore[return-value]
+        return await self._cache.get_or_load(
             cache_key,
             _load,
             ttl=300,
@@ -143,6 +144,78 @@ class GuildRepository(BaseRepository):
     async def set_modlog_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Set or clear the designated moderation audit log channel."""
         await self._update_settings_column(guild_id, "modlog_channel_id", channel_id)
+
+    async def set_auditlog_channel(self, guild_id: int, channel_id: int | None) -> None:
+        """Set or clear the passive event audit log channel."""
+        await self._update_settings_column(guild_id, "auditlog_channel_id", channel_id)
+
+    async def get_auditlog_events(self, guild_id: int) -> dict[str, bool]:
+        """Return enabled/disabled state for every registered audit log event."""
+        cache_key = f"auditlog_events:{guild_id}"
+        bypass = self.db.is_in_write_transaction
+        if not bypass:
+            cached = self._cache.get_sync(cache_key)
+            if cached is not MISSING:
+                return cached  # type: ignore[no-any-return]
+
+        async def _load() -> dict[str, bool]:
+            async with self.db.read() as conn:
+                cursor = await conn.execute(
+                    "SELECT event_key, enabled FROM guild_auditlog_events WHERE guild_id = ?",
+                    (guild_id,),
+                )
+                rows = await cursor.fetchall()
+            states = {key: spec.default_enabled for key, spec in AUDITLOG_EVENTS.items()}
+            for row in rows:
+                key = row["event_key"]
+                if key in states:
+                    states[key] = bool(row["enabled"])
+            return states
+
+        return await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
+
+    async def is_auditlog_event_enabled(self, guild_id: int, event_key: str) -> bool:
+        """Check whether a specific passive audit log event is enabled in a guild."""
+        spec = AUDITLOG_EVENTS.get(event_key)
+        if spec is None:
+            return False
+        states = await self.get_auditlog_events(guild_id)
+        return states.get(event_key, spec.default_enabled)
+
+    async def set_auditlog_event(self, guild_id: int, event_key: str, enabled: bool) -> None:
+        """Enable or disable a single passive audit log event for a guild."""
+        if event_key not in AUDITLOG_EVENTS:
+            raise ValueError(f"Unknown audit log event: {event_key}")
+        await self.get_or_create(guild_id)
+        async with self.db.write() as conn:
+            await conn.execute(
+                """
+                INSERT INTO guild_auditlog_events (guild_id, event_key, enabled)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, event_key) DO UPDATE SET enabled = excluded.enabled
+                """,
+                (guild_id, event_key, int(enabled)),
+            )
+            self.db.after_commit(lambda: self._cache.delete_sync(f"auditlog_events:{guild_id}"))
+
+    async def set_all_auditlog_events(self, guild_id: int, states: dict[str, bool]) -> None:
+        """Bulk-set passive audit log event toggles for a guild."""
+        valid = [
+            (guild_id, key, int(bool(val))) for key, val in states.items() if key in AUDITLOG_EVENTS
+        ]
+        if not valid:
+            return
+        await self.get_or_create(guild_id)
+        async with self.db.write() as conn:
+            await conn.executemany(
+                """
+                INSERT INTO guild_auditlog_events (guild_id, event_key, enabled)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, event_key) DO UPDATE SET enabled = excluded.enabled
+                """,
+                valid,
+            )
+            self.db.after_commit(lambda: self._cache.delete_sync(f"auditlog_events:{guild_id}"))
 
     async def set_welcome_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Set or clear the welcome announcements channel."""
@@ -276,9 +349,7 @@ class GuildRepository(BaseRepository):
                 rows = await cursor.fetchall()
             return frozenset(row["role_id"] for row in rows)
 
-        return await self._cache.get_or_load(  # type: ignore[return-value]
-            cache_key, _load, ttl=300, bypass_cache=bypass
-        )
+        return await self._cache.get_or_load(cache_key, _load, ttl=300, bypass_cache=bypass)
 
     async def get_roles(self, guild_id: int, role_type: str) -> set[int]:
         """Fetch all configured role IDs for a role type in a guild."""
@@ -409,6 +480,7 @@ class GuildRepository(BaseRepository):
         def _invalidate() -> None:
             self._cache.delete_sync(f"guild_settings:{guild_id}")
             self._cache.delete_sync(f"prefix:{guild_id}")
+            self._cache.delete_sync(f"auditlog_events:{guild_id}")
             for name in MODULES:
                 self._cache.delete_sync(f"mod:{guild_id}:{name}")
             for role_type in ROLE_TYPES:
