@@ -28,7 +28,7 @@ def build_onboarding_embed(guild: discord.Guild, prefix: str) -> discord.Embed:
     )
 
 
-class GuildOnboardingView(BaseView):
+class OnboardingView(BaseView):
     """Persistent button view attached to the first-join onboarding card."""
 
     def __init__(self) -> None:
@@ -43,7 +43,7 @@ class GuildOnboardingView(BaseView):
     async def launch_setup_button(
         self,
         interaction: discord.Interaction,
-        button: discord.ui.Button[GuildOnboardingView],
+        button: discord.ui.Button[OnboardingView],
     ) -> None:
         """Open the interactive setup wizard ephemerally for server administrators."""
         guild = interaction.guild
@@ -100,7 +100,7 @@ class GuildOnboardingView(BaseView):
     async def view_help_button(
         self,
         interaction: discord.Interaction,
-        button: discord.ui.Button[GuildOnboardingView],
+        button: discord.ui.Button[OnboardingView],
     ) -> None:
         """Open the interactive help menu ephemerally."""
         bot = bot_from(interaction)

@@ -9,14 +9,14 @@ dependencies = [
     "aiohttp>=3.14.5",
     "aiosqlite>=0.22.1",
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "python-dotenv>=1.2.4",
     "structlog>=26.1.0",
-    "sentry-sdk[aiohttp]>=3.0.1",
+    "sentry-sdk>=3.1.0",
     "humanize>=4.17.0",
     "aiocache>=0.12.3",
     "colorama>=0.4.6",
-    "uvloop>=0.21.0; sys_platform != 'win32'",
+    "uvloop>=0.24.0; sys_platform != 'win32'",
 ]
 
 [tool.uv]
@@ -25,7 +25,7 @@ compile-bytecode = true
 
 [dependency-groups]
 dev = [
-    "ruff>=0.17.6",
+    "ruff>=0.17.7",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",

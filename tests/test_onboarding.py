@@ -11,7 +11,7 @@ import discord
 from bot import Tg9Bot
 from core.config import BotConfig
 from views.help import HelpMenuView
-from views.onboarding import GuildOnboardingView
+from views.onboarding import OnboardingView
 from views.setup import SetupWizardView
 
 
@@ -42,7 +42,7 @@ async def test_on_guild_join_posts_onboarding_card_to_system_channel(tmp_path: P
         channel.send.assert_awaited_once()
         kwargs = channel.send.call_args.kwargs
         assert "New Guild" in kwargs["embed"].title
-        assert isinstance(kwargs["view"], GuildOnboardingView)
+        assert isinstance(kwargs["view"], OnboardingView)
 
 
 async def test_on_guild_join_skips_when_system_channel_unwritable(tmp_path: Path) -> None:
@@ -61,7 +61,7 @@ async def test_on_guild_join_skips_when_system_channel_unwritable(tmp_path: Path
 
 
 async def test_onboarding_launch_setup_requires_admin(bot) -> None:
-    view = GuildOnboardingView()
+    view = OnboardingView()
     guild = MagicMock(spec=discord.Guild)
     guild.id = 2000
     guild.name = "Test"
@@ -89,7 +89,6 @@ async def test_onboarding_launch_setup_requires_admin(bot) -> None:
         in interaction.response.send_message.call_args.kwargs["embed"].title
     )
 
-    # Now grant administrator and verify SetupWizardView is opened
     member.guild_permissions = discord.Permissions(administrator=True)
     await view.launch_setup_button.callback(interaction)
     assert isinstance(interaction.response.send_message.call_args.kwargs["view"], SetupWizardView)
@@ -98,7 +97,7 @@ async def test_onboarding_launch_setup_requires_admin(bot) -> None:
 async def test_onboarding_view_help_opens_help_menu(bot) -> None:
     bot.user.name = "Tg9"
     bot.user.display_avatar = SimpleNamespace(url="https://example.com/avatar.png")
-    view = GuildOnboardingView()
+    view = OnboardingView()
     user = MagicMock(spec=discord.User)
     user.id = 55
 

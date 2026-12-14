@@ -35,7 +35,7 @@ from core.version import VERSION
 from services.auditlog import AuditLogService
 from services.moderation import ModerationService
 from services.modlog import ModlogService
-from views.onboarding import GuildOnboardingView, build_onboarding_embed
+from views.onboarding import OnboardingView, build_onboarding_embed
 
 if TYPE_CHECKING:
     from discord import app_commands
@@ -128,7 +128,7 @@ class Tg9Bot(commands.Bot):
         await self.db.initialize()
         await self.status_repo.seed(self.config.statuses)
         await self.blacklist_repo.warm_cache()
-        self.add_view(GuildOnboardingView())
+        self.add_view(OnboardingView())
         await self.load_cogs()
 
         if not self.status_task.is_running():
@@ -169,7 +169,7 @@ class Tg9Bot(commands.Bot):
                 with contextlib.suppress(discord.HTTPException):
                     await channel.send(
                         embed=build_onboarding_embed(guild, settings.prefix),
-                        view=GuildOnboardingView(),
+                        view=OnboardingView(),
                     )
 
     async def on_guild_remove(self, guild: discord.Guild) -> None:

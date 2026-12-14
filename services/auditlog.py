@@ -19,7 +19,7 @@ MAX_FIELD_TEXT = 950
 """Keep message/reason snippets safely under Discord's 1024-char embed field limit."""
 
 
-def truncate(text: str, limit: int = MAX_FIELD_TEXT) -> str:
+def truncate_field(text: str, limit: int = MAX_FIELD_TEXT) -> str:
     """Truncate ``text`` to ``limit`` characters with an ellipsis if needed."""
     cleaned = text.strip()
     if not cleaned:

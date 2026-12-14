@@ -62,7 +62,7 @@ class General(ModuleCog, name="general"):
                 ("Python", f"`v{platform.python_version()}`", True),
                 ("Prefix", f"`{prefix}`", True),
                 ("Servers", f"`{guilds_count}`", True),
-                ("Users Cached", f"`{total_members}`", True),
+                ("Total Members", f"`{total_members}`", True),
                 ("Uptime", uptime, True),
                 ("Gateway Latency", f"`{round(self.bot.latency * 1000)}ms`", True),
             ],

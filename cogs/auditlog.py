@@ -11,31 +11,28 @@ from core import checks
 from core.context import GuildContext
 from core.embeds import EmbedColor, success_embed
 from core.modules import ModuleCog
-from services.auditlog import truncate
+from services.auditlog import truncate_field
 from views.auditlog import AuditLogEventsView
 
 if TYPE_CHECKING:
     from bot import Tg9Bot
 
 
-def _user_label(user: discord.abc.User) -> str:
+def format_user(user: discord.abc.User) -> str:
     return f"{user.mention} (`{discord.utils.escape_markdown(str(user))}` · `{user.id}`)"
 
 
 class AuditLog(ModuleCog, name="auditlog"):
-    """Passive Server Event Audit Logging"""
+    """Passive server event audit logging."""
 
     module_name = "auditlog"
 
     def __init__(self, bot: Tg9Bot) -> None:
         self.bot = bot
-        self.service = bot.auditlog
 
     async def _is_audit_channel(self, guild_id: int, channel_id: int) -> bool:
         settings = await self.bot.guild_repo.get(guild_id)
         return settings is not None and settings.auditlog_channel_id == channel_id
-
-    # ── Configuration Commands ──────────────────────────────────────────
 
     @commands.hybrid_group(
         name="auditlog",
@@ -93,8 +90,6 @@ class AuditLog(ModuleCog, name="auditlog"):
         msg = await ctx.send(embed=embed, view=view, ephemeral=True)
         view.message = msg
 
-    # ── Message Listeners ───────────────────────────────────────────────
-
     @commands.Cog.listener()
     async def on_message_edit(self, before: discord.Message, after: discord.Message) -> None:
         if before.guild is None or before.author.bot:
@@ -105,15 +100,15 @@ class AuditLog(ModuleCog, name="auditlog"):
             return
 
         jump = f"[Jump to message]({after.jump_url})"
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             before.guild,
             "message_edit",
             title="✏️ Message Edited",
-            description=f"**Author:** {_user_label(before.author)}\n**Channel:** <#{before.channel.id}> · {jump}",
+            description=f"**Author:** {format_user(before.author)}\n**Channel:** <#{before.channel.id}> · {jump}",
             color=EmbedColor.WARNING,
             fields=[
-                ("Before", truncate(before.content), False),
-                ("After", truncate(after.content), False),
+                ("Before", truncate_field(before.content), False),
+                ("After", truncate_field(after.content), False),
             ],
             footer=f"Message ID: {before.id}",
         )
@@ -126,17 +121,17 @@ class AuditLog(ModuleCog, name="auditlog"):
             return
 
         fields: list[tuple[str, str, bool]] = [
-            ("Content", truncate(message.content), False),
+            ("Content", truncate_field(message.content), False),
         ]
         if message.attachments:
             names = ", ".join(a.filename for a in message.attachments[:10])
-            fields.append(("Attachments", truncate(names), False))
+            fields.append(("Attachments", truncate_field(names), False))
 
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             message.guild,
             "message_delete",
             title="🗑️ Message Deleted",
-            description=f"**Author:** {_user_label(message.author)}\n**Channel:** <#{message.channel.id}>",
+            description=f"**Author:** {format_user(message.author)}\n**Channel:** <#{message.channel.id}>",
             color=EmbedColor.ERROR,
             fields=fields,
             footer=f"Message ID: {message.id}",
@@ -153,13 +148,13 @@ class AuditLog(ModuleCog, name="auditlog"):
             return
 
         previews = [
-            f"• **{discord.utils.escape_markdown(str(m.author))}**: {truncate(m.content, 120)}"
+            f"• **{discord.utils.escape_markdown(str(m.author))}**: {truncate_field(m.content, 120)}"
             for m in messages[:5]
         ]
         if len(messages) > 5:
             previews.append(f"*…and {len(messages) - 5} more*")
 
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             sample.guild,
             "message_bulk_delete",
             title="🧹 Bulk Message Delete",
@@ -171,16 +166,14 @@ class AuditLog(ModuleCog, name="auditlog"):
             fields=[("Sample", "\n".join(previews), False)],
         )
 
-    # ── Member Listeners ────────────────────────────────────────────────
-
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:
         tag = " `[Bot]`" if member.bot else ""
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             member.guild,
             "member_join",
             title=f"📥 Member Joined{tag}",
-            description=_user_label(member),
+            description=format_user(member),
             color=EmbedColor.SUCCESS,
             fields=[
                 ("Account Created", discord.utils.format_dt(member.created_at, "R"), True),
@@ -201,13 +194,13 @@ class AuditLog(ModuleCog, name="auditlog"):
         if member.joined_at:
             fields.append(("Joined", discord.utils.format_dt(member.joined_at, "R"), True))
         if roles:
-            fields.append(("Roles", truncate(", ".join(roles[:20]), 900), False))
+            fields.append(("Roles", truncate_field(", ".join(roles[:20]), 900), False))
 
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             member.guild,
             "member_leave",
             title="📤 Member Left",
-            description=_user_label(member),
+            description=format_user(member),
             color=EmbedColor.WARNING,
             fields=fields or None,
             thumbnail=member.display_avatar.url,
@@ -217,11 +210,11 @@ class AuditLog(ModuleCog, name="auditlog"):
     @commands.Cog.listener()
     async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
         if before.nick != after.nick:
-            await self.service.log_event(
+            await self.bot.auditlog.log_event(
                 after.guild,
                 "nickname_update",
                 title="🏷️ Nickname Changed",
-                description=_user_label(after),
+                description=format_user(after),
                 color=EmbedColor.INFO,
                 fields=[
                     ("Before", before.nick or "*None*", True),
@@ -241,21 +234,19 @@ class AuditLog(ModuleCog, name="auditlog"):
                     fields.append(("Added", ", ".join(r.mention for r in added), False))
                 if removed:
                     fields.append(("Removed", ", ".join(r.mention for r in removed), False))
-                await self.service.log_event(
+                await self.bot.auditlog.log_event(
                     after.guild,
                     "role_change",
                     title="🎭 Member Roles Updated",
-                    description=_user_label(after),
+                    description=format_user(after),
                     color=EmbedColor.INFO,
                     fields=fields,
                     footer=f"User ID: {after.id}",
                 )
 
-    # ── Guild Role Listeners ────────────────────────────────────────────
-
     @commands.Cog.listener()
     async def on_guild_role_create(self, role: discord.Role) -> None:
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             role.guild,
             "role_change",
             title="🎭 Role Created",
@@ -266,7 +257,7 @@ class AuditLog(ModuleCog, name="auditlog"):
 
     @commands.Cog.listener()
     async def on_guild_role_delete(self, role: discord.Role) -> None:
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             role.guild,
             "role_change",
             title="🎭 Role Deleted",
@@ -291,7 +282,7 @@ class AuditLog(ModuleCog, name="auditlog"):
         if not changes:
             return
 
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             after.guild,
             "role_change",
             title="🎭 Role Updated",
@@ -300,11 +291,9 @@ class AuditLog(ModuleCog, name="auditlog"):
             footer=f"Role ID: {after.id}",
         )
 
-    # ── Guild Channel Listeners ─────────────────────────────────────────
-
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel) -> None:
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             channel.guild,
             "channel_change",
             title="📁 Channel Created",
@@ -315,7 +304,7 @@ class AuditLog(ModuleCog, name="auditlog"):
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             channel.guild,
             "channel_change",
             title="📁 Channel Deleted",
@@ -347,7 +336,7 @@ class AuditLog(ModuleCog, name="auditlog"):
         if not changes:
             return
 
-        await self.service.log_event(
+        await self.bot.auditlog.log_event(
             after.guild,
             "channel_change",
             title="📁 Channel Updated",
