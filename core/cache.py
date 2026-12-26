@@ -100,7 +100,7 @@ class BoundedTTLCache[K, V]:
 
         inflight = self._inflight.get(key)
         if inflight is not None:
-            return await asyncio.shield(inflight)
+            return await asyncio.shield(inflight)  # type: ignore[no-any-return]
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[T] = loop.create_future()
